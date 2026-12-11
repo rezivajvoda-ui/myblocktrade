@@ -23,6 +23,12 @@ const PORT = Number(process.env.PORT) || 3000;
 const app = express();
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
+// www.myblocktrade.com -> myblocktrade.com, so every visitor lands on one address (and one login cookie)
+const canonical = (() => { try { return process.env.PUBLIC_URL ? new URL(process.env.PUBLIC_URL) : null; } catch { return null; } })();
+app.use((req, res, next) => {
+  if (canonical && req.hostname === `www.${canonical.hostname}`) return res.redirect(301, `${canonical.origin}${req.originalUrl}`);
+  next();
+});
 app.use(compression());
 app.use(express.json({ limit: '200kb' }));
 app.use(cookieParser());
