@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { get } from '../../lib/api.js';
 import { money, pct, PHASE_LABEL } from '../../lib/format.js';
 import { Empty, Loading } from '../../components/ui.jsx';
+import { Podium } from '../../components/Art.jsx';
 
 export function LeaderTable({ leaders, compact }) {
   if (!leaders) return <Loading />;
@@ -62,6 +63,7 @@ export default function Leaderboard() {
         <h1 className="display h2">Leaderboard</h1>
         <p className="muted">Active challenge and funded accounts ranked by return on their starting balance. Updates every 30 seconds.</p>
       </div>
+      {leaders && leaders.length > 0 && <div style={{ margin: '10px 0 56px' }}><Podium leaders={leaders} fmt={pct} /></div>}
       <LeaderTable leaders={leaders} />
     </div>
   );

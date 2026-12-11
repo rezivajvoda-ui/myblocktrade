@@ -8,6 +8,8 @@ import { money, pct, price, base, plainPct } from '../../lib/format.js';
 import ProgramPicker from '../../components/ProgramPicker.jsx';
 import { FaqList } from './Faq.jsx';
 import { LeaderTable } from './Leaderboard.jsx';
+import HowItWorks from './HowItWorks.jsx';
+import { FloorsArt, PayoutArt, AskArt, Podium } from '../../components/Art.jsx';
 
 function Markets() {
   const prices = usePrices();
@@ -117,36 +119,7 @@ export default function Home() {
         </div>
       </section>
 
-      <section className="section" id="how" style={{ paddingTop: 0 }}>
-        <div className="wrap">
-          <div className="section-head">
-            <h2 className="display h2">From fee to first payout</h2>
-            <p>Four steps, all from your dashboard. You don’t need an exchange account or a deposit.</p>
-          </div>
-          <ol className="steps" style={{ listStyle: 'none', padding: 0, margin: 0 }}>
-            <li className="step">
-              <div className="step-n">1</div>
-              <h3 className="h3">Buy a challenge</h3>
-              <p>Pay the one-time fee in USDT, BTC or ETH. Your account opens as soon as the payment confirms.</p>
-            </li>
-            <li className="step">
-              <div className="step-n">2</div>
-              <h3 className="h3">Pass the evaluation</h3>
-              <p>Trade in the browser terminal. Reach the profit target without crossing the loss limits.</p>
-            </li>
-            <li className="step">
-              <div className="step-n">3</div>
-              <h3 className="h3">Get funded</h3>
-              <p>We review your passed account and switch it to funded. Same terminal, same rules.</p>
-            </li>
-            <li className="step">
-              <div className="step-n">4</div>
-              <h3 className="h3">Get paid</h3>
-              <p>Withdraw your share of the profit to your wallet: first after {settings.first_payout_after_days ?? 7} days, then every {settings.payout_interval_days ?? 14} days.</p>
-            </li>
-          </ol>
-        </div>
-      </section>
+      <HowItWorks programs={programs} settings={settings} />
 
       <section className="section band" id="rules">
         <div className="wrap split">
@@ -155,6 +128,7 @@ export default function Home() {
             <p className="muted" style={{ maxWidth: '30em' }}>
               The engine checks your equity, including open trades, twice a second. Stay above both floors and you can trade however you like.
             </p>
+            <FloorsArt daily={ex?.daily_loss ?? 4} max={ex?.max_loss ?? 6} />
           </div>
           <ul className="breach-list">
             <li>
@@ -174,20 +148,21 @@ export default function Home() {
       </section>
 
       <section className="section">
-        <div className="wrap split">
+        <div className="wrap split split-center">
           <div>
             <h2 className="display h2" style={{ marginBottom: 22 }}>Paid in crypto, on a schedule you can see</h2>
-            <p className="muted" style={{ maxWidth: '30em' }}>
+            <p className="muted" style={{ maxWidth: '30em', marginBottom: 28 }}>
               Request a payout from your dashboard. Your profit share goes to the wallet you choose, and every payout shows its transaction hash once it’s sent.
             </p>
-            <Link className="btn btn-ghost" to="/faq">Payout questions</Link>
+            <div className="facts facts-sm">
+              <div className="fact"><b>{maxSplit || 80}%</b><span>of the profit is yours</span></div>
+              <div className="fact"><b>{settings.first_payout_after_days ?? 7} days</b><span>from funding to your first payout</span></div>
+              <div className="fact"><b>{money(settings.min_payout ?? 50, 0)}</b><span>minimum payout</span></div>
+              <div className="fact"><b>USDT</b><span>{(settings.payout_networks || []).filter((n) => !n.startsWith('USDT')).join(', ') || 'BTC, ETH'} also available</span></div>
+            </div>
+            <Link className="btn btn-ghost" to="/faq" style={{ marginTop: 24 }}>Payout questions</Link>
           </div>
-          <div className="facts">
-            <div className="fact"><b>{maxSplit || 80}%</b><span>of the profit is yours</span></div>
-            <div className="fact"><b>{settings.first_payout_after_days ?? 7} days</b><span>from funding to your first payout</span></div>
-            <div className="fact"><b>{money(settings.min_payout ?? 50, 0)}</b><span>minimum payout</span></div>
-            <div className="fact"><b>USDT</b><span>{(settings.payout_networks || []).filter((n) => !n.startsWith('USDT')).join(', ') || 'BTC, ETH'} also available</span></div>
-          </div>
+          <PayoutArt split={maxSplit || 80} first={settings.first_payout_after_days ?? 7} every={settings.payout_interval_days ?? 14} />
         </div>
       </section>
 
@@ -197,13 +172,19 @@ export default function Home() {
             <h2 className="display h2">Leaderboard</h2>
             <p>Live ranking of active accounts by return. Names are shortened for privacy. <Link to="/leaderboard">See the full board</Link></p>
           </div>
-          <LeaderTable leaders={leaders} compact />
+          <Podium leaders={leaders} fmt={pct} />
+          {leaders && leaders.length > 3 && <div style={{ marginTop: 28 }}><LeaderTable leaders={leaders.slice(3)} compact /></div>}
+          {leaders && !leaders.length && <p className="podium-note">Accounts in profit show up here automatically. <Link to="/register">Start a challenge</Link> and take the first spot.</p>}
         </div>
       </section>
 
       <section className="section" style={{ paddingTop: 0 }}>
         <div className="wrap split">
-          <h2 className="display h2">Questions</h2>
+          <div>
+            <h2 className="display h2">Questions</h2>
+            <AskArt />
+            <p className="muted ask-note">Can’t find your answer? Write to <a href={`mailto:${settings.support_email || 'support@myblocktrade.com'}`}>{settings.support_email || 'support@myblocktrade.com'}</a>.</p>
+          </div>
           <div>
             <FaqList limit={6} />
             <p style={{ marginTop: 20 }}><Link to="/faq">All questions</Link></p>
