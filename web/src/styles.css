@@ -146,9 +146,9 @@ table.table { width: 100%; border-collapse: collapse; font-size: 0.88rem; font-v
 .nav-cta { display: flex; gap: 8px; align-items: center; }
 .nav-toggle { display: none; background: none; border: 0; cursor: pointer; padding: 6px; flex-shrink: 0; color: var(--ivory); }
 .nav-toggle svg { width: 24px; height: 24px; }
-.logo { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; min-width: 0; }
+.logo { display: inline-flex; align-items: center; gap: 8px; text-decoration: none; min-width: 0; }
 .logo svg { flex-shrink: 0; }
-.logo-word { font-weight: 550; letter-spacing: -0.015em; font-size: 1.05rem; line-height: 1; white-space: nowrap; }
+.logo-word { font-weight: 600; letter-spacing: -0.015em; font-size: 1.06rem; line-height: 1; white-space: nowrap; }
 
 /* hero: full-bleed looping video, oversized headline, short corner blurb */
 .nav { transition: background-color .3s, border-color .3s; }

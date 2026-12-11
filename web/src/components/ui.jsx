@@ -2,14 +2,23 @@ import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { STATUS_LABEL, statusTone } from '../lib/format.js';
 
+export function LogoMark({ size = 26 }) {
+  // option 01, "block candle": a candle whose body is four blocks
+  return (
+    <svg width={size} height={size} viewBox="0 0 100 100" aria-hidden="true">
+      <path d="M50 3V18M50 82V97" stroke="#7CC9A0" strokeWidth="5.5" strokeLinecap="round" />
+      <rect x="23" y="19" width="25" height="30" rx="4.5" fill="#2E8B5C" />
+      <rect x="52" y="19" width="25" height="30" rx="4.5" fill="#7CC9A0" />
+      <rect x="23" y="51" width="25" height="30" rx="4.5" fill="#1F6B47" />
+      <rect x="52" y="51" width="25" height="30" rx="4.5" fill="#2E8B5C" />
+    </svg>
+  );
+}
+
 export function Logo({ to = '/', size = 26 }) {
   return (
     <Link to={to} className="logo" aria-label="My Block Trade home">
-      <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
-        <rect x="3" y="19" width="9" height="9" rx="1.8" fill="#1F6B47" />
-        <rect x="11.5" y="11.5" width="9" height="9" rx="1.8" fill="#3F9A6E" />
-        <rect x="20" y="4" width="9" height="9" rx="1.8" fill="#7CC9A0" />
-      </svg>
+      <LogoMark size={size} />
       <span className="logo-word">My Block Trade</span>
     </Link>
   );
