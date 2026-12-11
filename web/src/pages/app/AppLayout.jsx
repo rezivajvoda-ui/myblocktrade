@@ -16,7 +16,7 @@ const STATUS_MESSAGES = {
 export function RequireUser({ children, admin }) {
   const { user } = useApp();
   const loc = useLocation();
-  if (user === undefined) return <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', background: 'var(--ink)' }}><Loading /></div>;
+  if (user === undefined) return <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', background: 'var(--bg)' }}><Loading /></div>;
   if (!user) return <Navigate to={`/login?next=${encodeURIComponent(loc.pathname + loc.search)}`} replace />;
   if (admin && user.role !== 'admin') return <Navigate to="/app" replace />;
   return children;

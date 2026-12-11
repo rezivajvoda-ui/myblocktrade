@@ -4,11 +4,11 @@ import { get } from '../lib/api.js';
 import { priceDecimals, qty as fmtQty } from '../lib/format.js';
 
 const THEME = {
-  layout: { background: { type: ColorType.Solid, color: '#0B1036' }, textColor: '#9AA3D9', fontFamily: "'Archivo Variable', Archivo, system-ui, sans-serif" },
-  grid: { vertLines: { color: '#151d52' }, horzLines: { color: '#151d52' } },
-  rightPriceScale: { borderColor: '#252F72' },
-  timeScale: { borderColor: '#252F72', timeVisible: true, secondsVisible: false },
-  crosshair: { horzLine: { color: '#6C75B5', labelBackgroundColor: '#22308F' }, vertLine: { color: '#6C75B5', labelBackgroundColor: '#22308F' } },
+  layout: { background: { type: ColorType.Solid, color: '#000000' }, textColor: '#7E8A83', fontFamily: "'Hanken Grotesk Variable', system-ui, sans-serif" },
+  grid: { vertLines: { color: '#0F1511' }, horzLines: { color: '#0F1511' } },
+  rightPriceScale: { borderColor: '#1A221D' },
+  timeScale: { borderColor: '#1A221D', timeVisible: true, secondsVisible: false },
+  crosshair: { horzLine: { color: '#5F6B64', labelBackgroundColor: '#123623' }, vertLine: { color: '#5F6B64', labelBackgroundColor: '#123623' } },
   autoSize: true,
 };
 const SECS = { '1m': 60, '5m': 300, '15m': 900, '1h': 3600, '4h': 14400, '1d': 86400 };
@@ -24,7 +24,7 @@ export function CandleChart({ symbol, interval, live, positions = [], orders = [
   useEffect(() => {
     const chart = createChart(el.current, THEME);
     const series = chart.addSeries(CandlestickSeries, {
-      upColor: '#2FD6A3', downColor: '#FF5E6C', borderVisible: false, wickUpColor: '#2FD6A3', wickDownColor: '#FF5E6C',
+      upColor: '#3F9A6E', downColor: '#C9605A', borderVisible: false, wickUpColor: '#3F9A6E', wickDownColor: '#C9605A',
     });
     chartRef.current = chart;
     seriesRef.current = series;
@@ -71,13 +71,13 @@ export function CandleChart({ symbol, interval, live, positions = [], orders = [
     linesRef.current.forEach((l) => s.removePriceLine(l));
     linesRef.current = [];
     for (const p of positions.filter((x) => x.symbol === symbol)) {
-      const col = p.side === 'long' ? '#2FD6A3' : '#FF5E6C';
+      const col = p.side === 'long' ? '#7CC9A0' : '#E8776F';
       linesRef.current.push(s.createPriceLine({ price: Number(p.entry_price), color: col, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: `${p.side === 'long' ? 'Long' : 'Short'} ${fmtQty(p.qty)}` }));
-      if (p.sl) linesRef.current.push(s.createPriceLine({ price: Number(p.sl), color: '#FF5E6C', lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: true, title: 'SL' }));
-      if (p.tp) linesRef.current.push(s.createPriceLine({ price: Number(p.tp), color: '#2FD6A3', lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: true, title: 'TP' }));
+      if (p.sl) linesRef.current.push(s.createPriceLine({ price: Number(p.sl), color: '#E8776F', lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: true, title: 'SL' }));
+      if (p.tp) linesRef.current.push(s.createPriceLine({ price: Number(p.tp), color: '#7CC9A0', lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: true, title: 'TP' }));
     }
     for (const o of orders.filter((x) => x.symbol === symbol)) {
-      linesRef.current.push(s.createPriceLine({ price: Number(o.price), color: '#FFC23D', lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: `Limit ${o.side === 'long' ? 'buy' : 'sell'}` }));
+      linesRef.current.push(s.createPriceLine({ price: Number(o.price), color: '#D2B06C', lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: `Limit ${o.side === 'long' ? 'buy' : 'sell'}` }));
     }
   }, [positions, orders, symbol]);
 
@@ -95,7 +95,7 @@ export function BalanceChart({ points, height = 260 }) {
   useEffect(() => {
     const chart = createChart(el.current, { ...THEME, timeScale: { ...THEME.timeScale, secondsVisible: false } });
     const series = chart.addSeries(AreaSeries, {
-      lineColor: '#EEF0FF', lineWidth: 2, topColor: 'rgba(141,151,230,0.35)', bottomColor: 'rgba(141,151,230,0.02)',
+      lineColor: '#7CC9A0', lineWidth: 2, topColor: 'rgba(31,107,71,0.45)', bottomColor: 'rgba(31,107,71,0.02)',
       priceFormat: { type: 'price', precision: 2, minMove: 0.01 },
     });
     series.setData(points);
@@ -110,7 +110,7 @@ export function DailyPnlChart({ days, height = 200 }) {
   useEffect(() => {
     const chart = createChart(el.current, { ...THEME, timeScale: { ...THEME.timeScale, timeVisible: false } });
     const series = chart.addSeries(HistogramSeries, { priceFormat: { type: 'price', precision: 2, minMove: 0.01 } });
-    series.setData(days.map((d) => ({ time: d.day, value: d.pnl, color: d.pnl >= 0 ? '#2FD6A3' : '#FF5E6C' })));
+    series.setData(days.map((d) => ({ time: d.day, value: d.pnl, color: d.pnl >= 0 ? '#3F9A6E' : '#C9605A' })));
     chart.timeScale().fitContent();
     return () => chart.remove();
   }, [days]);

@@ -6,9 +6,9 @@ export function Logo({ to = '/', size = 26 }) {
   return (
     <Link to={to} className="logo" aria-label="My Block Trade home">
       <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
-        <rect x="3" y="19" width="9" height="9" rx="1.2" fill="#EEF0FF" />
-        <rect x="11.5" y="11.5" width="9" height="9" rx="1.2" fill="#8D97E6" />
-        <rect x="20" y="4" width="9" height="9" rx="1.2" fill="#FFC23D" />
+        <rect x="3" y="19" width="9" height="9" rx="1.8" fill="#1F6B47" />
+        <rect x="11.5" y="11.5" width="9" height="9" rx="1.8" fill="#3F9A6E" />
+        <rect x="20" y="4" width="9" height="9" rx="1.8" fill="#7CC9A0" />
       </svg>
       <span className="logo-word">My Block Trade</span>
     </Link>

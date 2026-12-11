@@ -66,7 +66,7 @@ function AccountCard({ a }) {
       )}
       {a.status === 'failed' && <p className="down" style={{ fontSize: '.86rem', margin: '14px 0 0' }}>{a.fail_reason}</p>}
       {a.status === 'review' && <p className="muted" style={{ fontSize: '.86rem', margin: '14px 0 0' }}>Passed. We’re reviewing the account before it goes funded.</p>}
-      {a.status === 'awaiting_fee' && <p style={{ fontSize: '.86rem', margin: '14px 0 0', color: 'var(--marigold)' }}>Passed. Pay the activation fee to get funded.</p>}
+      {a.status === 'awaiting_fee' && <p style={{ fontSize: '.86rem', margin: '14px 0 0', color: 'var(--gold)' }}>Passed. Pay the activation fee to get funded.</p>}
       <div className="row" style={{ marginTop: 18 }}>
         {live && <Link className="btn btn-primary btn-sm" to={`/app/trade/${a.id}`}>Trade</Link>}
         <Link className="btn btn-ghost btn-sm" to={`/app/accounts/${a.id}`}>Details</Link>

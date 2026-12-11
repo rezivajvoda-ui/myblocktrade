@@ -121,7 +121,7 @@ function Ticket({ account, live, symbol, quote, maxLev, onPlaced }) {
         <div className="quick">{[0.1, 0.25, 0.5, 1].map((f) => <button type="button" key={f} onClick={() => setFraction(f)}>{f * 100}%</button>)}</div>
       </label>
       <label className="field">
-        <span className="spread"><span>Leverage</span><b style={{ color: 'var(--chalk)' }}>{leverage}x</b></span>
+        <span className="spread"><span>Leverage</span><b style={{ color: 'var(--ivory)' }}>{leverage}x</b></span>
         <input className="lev" type="range" min="1" max={maxLev} value={leverage} onChange={(e) => setLev(Number(e.target.value))} />
         <span className="spread faint" style={{ fontSize: '.75rem' }}><span>1x</span><span>{maxLev}x</span></span>
       </label>

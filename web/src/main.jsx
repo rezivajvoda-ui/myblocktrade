@@ -1,7 +1,7 @@
 import { StrictMode, lazy, Suspense, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom';
-import '@fontsource-variable/archivo/wdth.css';
+import '@fontsource-variable/hanken-grotesk/wght.css';
 import './styles.css';
 import { AppProvider } from './lib/store.jsx';
 import SiteLayout from './pages/site/SiteLayout.jsx';

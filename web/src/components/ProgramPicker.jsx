@@ -85,7 +85,6 @@ export default function ProgramPicker({ programs, initialProgram, initialSize, o
 
   if (!program) return null;
   const row = program.sizes.find((s) => Number(s.size) === Number(size)) || program.sizes[0];
-  const maxSize = Math.max(...program.sizes.map((s) => s.size));
 
   return (
     <div className="picker">
@@ -101,13 +100,12 @@ export default function ProgramPicker({ programs, initialProgram, initialSize, o
         <div className="picker-left">
           <div className="spread">
             <h3 className="h3">Account size</h3>
-            <span className="muted" style={{ fontSize: '.9rem' }}>{program.sizes.length} sizes</span>
+            <span className="faint" style={{ fontSize: '.85rem' }}>{program.sizes.length} sizes</span>
           </div>
           <div className="sizes" role="group" aria-label="Account size">
             {program.sizes.map((s) => (
               <button key={s.size} className="size-block" aria-pressed={Number(s.size) === Number(row.size)} onClick={() => setSize(s.size)}>
-                <i style={{ height: `${18 + 82 * Math.sqrt(s.size / maxSize)}%` }} />
-                <span>{sizeLabel(s.size)}</span>
+                {sizeLabel(s.size)}
               </button>
             ))}
           </div>

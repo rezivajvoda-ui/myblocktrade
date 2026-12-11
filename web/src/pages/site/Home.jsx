@@ -9,26 +9,19 @@ import ProgramPicker from '../../components/ProgramPicker.jsx';
 import { FaqList } from './Faq.jsx';
 import { LeaderTable } from './Leaderboard.jsx';
 
-function Ticker() {
-  const { settings } = useApp();
+function Markets() {
   const prices = usePrices();
-  const syms = (settings.symbols || []).filter((s) => prices[s]);
-  if (!syms.length) return <div className="ticker" style={{ height: 43 }} />;
-  const items = [...syms, ...syms];
+  const syms = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'XRPUSDT'].filter((x) => prices[x]);
   return (
-    <div className="ticker" aria-label="Live prices">
-      <div className="ticker-track">
-        {items.map((s, i) => {
-          const p = prices[s];
-          return (
-            <span className="ticker-item" key={`${s}${i}`} aria-hidden={i >= syms.length}>
-              <b>{base(s)}</b>
-              <span>{price(p.last)}</span>
-              <span className={p.change >= 0 ? 'up' : 'down'}>{pct(p.change)}</span>
-            </span>
-          );
-        })}
-      </div>
+    <div className="markets" aria-label="Live prices">
+      <span>Live prices</span>
+      {syms.map((x) => (
+        <span key={x}>
+          <b>{base(x)}</b>
+          {price(prices[x].last)}
+          <span className={prices[x].change >= 0 ? 'up' : 'down'}>{pct(prices[x].change)}</span>
+        </span>
+      ))}
     </div>
   );
 }
@@ -64,26 +57,19 @@ export default function Home() {
       <section className="hero">
         <div className="wrap hero-grid">
           <div>
-            <h1 className="display h1">Trade crypto on our capital.</h1>
+            <h1 className="display h1">Trade crypto with our capital.</h1>
             <p className="lede">
-              Pass a challenge on live market prices and trade a funded account up to {money(maxSize || 200000, 0)}. Keep up to {maxSplit || 80}% of the profit, paid in USDT.
+              Pass a challenge on live market prices and trade a funded account of up to {money(maxSize || 200000, 0)}. Keep up to {maxSplit || 80}% of the profit, paid in USDT. {(settings.symbols || []).length || 30} pairs, leverage up to 1:{maxLev}, no time limits.
             </p>
             <div className="hero-actions">
               <a className="btn btn-primary btn-lg" href="#programs">Choose a challenge</a>
               <a className="btn btn-ghost btn-lg" href="#rules">Read the rules</a>
             </div>
-            <div className="hero-facts">
-              <span><b>{(settings.symbols || []).length || 30}</b> crypto pairs</span>
-              <span>Leverage up to <b>1:{maxLev}</b></span>
-              <span><b>No</b> time limits</span>
-              <span>Open <b>24/7</b></span>
-            </div>
+            <Markets />
           </div>
           {heroProgram && <EnvelopeChart program={heroProgram} size={heroSize} />}
         </div>
       </section>
-
-      <Ticker />
 
       <section className="section" id="programs">
         <div className="wrap">
@@ -126,7 +112,7 @@ export default function Home() {
         </div>
       </section>
 
-      <section className="section" id="rules" style={{ background: 'var(--ink)' }}>
+      <section className="section band" id="rules">
         <div className="wrap split">
           <div>
             <h2 className="display h2" style={{ marginBottom: 22 }}>Two ways to fail. Both are simple.</h2>

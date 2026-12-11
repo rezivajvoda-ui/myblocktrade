@@ -8,12 +8,12 @@ export function LeaderTable({ leaders, compact }) {
   if (!leaders) return <Loading />;
   if (!leaders.length)
     return (
-      <div className="table-wrap" style={{ borderColor: 'var(--ultra-3)' }}>
+      <div className="table-wrap" style={{ borderColor: 'var(--line)' }}>
         <Empty title="No one on the board yet">Accounts in profit show up here automatically. <Link to="/register">Start a challenge</Link> and take the first spot.</Empty>
       </div>
     );
   return (
-    <div className="table-wrap" style={{ borderColor: 'var(--ultra-3)' }}>
+    <div className="table-wrap" style={{ borderColor: 'var(--line)' }}>
       <table className="table">
         <thead>
           <tr>

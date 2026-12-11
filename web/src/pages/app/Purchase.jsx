@@ -49,7 +49,7 @@ export function NewChallenge() {
           <p>Choose a program and account size. You pay in crypto at the next step.</p>
         </div>
       </div>
-      <div className="site-embed" style={{ background: 'var(--ultra)', borderRadius: 'var(--radius-lg)' }}>
+      <div className="site-embed" style={{ background: 'var(--bg)', borderRadius: 'var(--radius-lg)' }}>
         <ProgramPicker
           programs={programs}
           initialProgram={Number(sp.get('program')) || null}

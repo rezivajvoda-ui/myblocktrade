@@ -27,7 +27,7 @@ export default function EnvelopeChart({ program, size = 10000 }) {
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const H = Math.round(W * (W < 520 ? 0.9 : 0.56)), padL = 8, padR = 8, padT = 34, padB = 26;
+  const H = Math.round(W * (W < 420 ? 0.9 : 0.66)), padL = 8, padR = 8, padT = 34, padB = 26;
   const lo = M - (T - M) * 0.1;
   const hi = T + (T - M) * 0.12;
   const y = (v) => padT + (1 - (v - lo) / (hi - lo)) * (H - padT - padB);
@@ -65,9 +65,9 @@ export default function EnvelopeChart({ program, size = 10000 }) {
 
   const Line = ({ v, color, dash, label, value, above = true }) => (
     <g>
-      <line x1={padL} x2={W - padR} y1={y(v)} y2={y(v)} stroke={color} strokeWidth="1.5" strokeDasharray={dash} />
-      <text x={W - padR} y={y(v) + (above ? -8 : 17)} textAnchor="end" fill={color} fontSize="13" fontWeight="700" style={{ fontVariantNumeric: 'tabular-nums' }}>
-        {label} <tspan fill="#EEF0FF" fontWeight="600">{value}</tspan>
+      <line x1={padL} x2={W - padR} y1={y(v)} y2={y(v)} stroke={color} strokeWidth="1" strokeDasharray={dash} />
+      <text x={W - padR} y={y(v) + (above ? -8 : 17)} textAnchor="end" fill={color} fontSize="12.5" fontWeight="500" style={{ fontVariantNumeric: 'tabular-nums' }}>
+        {label} <tspan fill="#EEF1EC" fontWeight="500">{value}</tspan>
       </text>
     </g>
   );
@@ -80,16 +80,16 @@ export default function EnvelopeChart({ program, size = 10000 }) {
       </div>
       <div ref={boxRef}>
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-hidden="true">
-        <rect x={padL} y={y(T)} width={W - padL - padR} height={y(M) - y(T)} fill="rgba(141,151,230,0.06)" />
-        <Line v={T} color="#FFC23D" label={`Profit target +${plainPct(phase.profit_target)}`} value={money(T, 0)} />
-        <Line v={S} color="#6C75B5" dash="3 5" label="Start" value={money(S, 0)} above={false} />
-        {phase.daily_loss > 0 && <Line v={D} color="#FF8D97" dash="6 5" label={`Daily loss limit −${plainPct(phase.daily_loss)}`} value={money(D, 0)} />}
-        <Line v={M} color="#FF5E6C" label={`Max loss −${plainPct(phase.max_loss)}`} value={money(M, 0)} above={false} />
+        <rect x={padL} y={y(T)} width={W - padL - padR} height={y(M) - y(T)} fill="rgba(31,107,71,0.10)" />
+        <Line v={T} color="#7CC9A0" label={`Profit target +${plainPct(phase.profit_target)}`} value={money(T, 0)} />
+        <Line v={S} color="#5F6B64" dash="2 5" label="Start" value={money(S, 0)} above={false} />
+        {phase.daily_loss > 0 && <Line v={D} color="#C98A84" dash="5 5" label={`Daily loss limit −${plainPct(phase.daily_loss)}`} value={money(D, 0)} />}
+        <Line v={M} color="#E8776F" label={`Max loss −${plainPct(phase.max_loss)}`} value={money(M, 0)} above={false} />
         <path ref={pathRef} d={d} className="env-path" style={{ '--len': len }} />
-        <circle className="env-dot" cx={last[0]} cy={last[1]} r="6" fill="#FFC23D" stroke="#0B1036" strokeWidth="3" />
+        <circle className="env-dot" cx={last[0]} cy={last[1]} r="6" fill="#7CC9A0" stroke="#0A0E0B" strokeWidth="3" />
         <g className="env-pass">
-          <rect x={last[0] - 74} y={last[1] + 14} width="74" height="26" rx="3" fill="#2FD6A3" />
-          <text x={last[0] - 37} y={last[1] + 32} textAnchor="middle" fontSize="13" fontWeight="800" fill="#032B1F">Passed</text>
+          <rect x={last[0] - 74} y={last[1] + 14} width="74" height="26" rx="13" fill="#1F6B47" />
+          <text x={last[0] - 37} y={last[1] + 32} textAnchor="middle" fontSize="12.5" fontWeight="600" fill="#EEF1EC">Passed</text>
         </g>
       </svg>
       </div>
