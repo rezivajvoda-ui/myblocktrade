@@ -38,46 +38,185 @@ def rrect(ctx, x, y, w, h, r):
     ctx.close_path()
 
 
-# ============================================================ static background (drawn once)
-def make_background():
-    yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
-    base = np.array(BG[::-1], np.float32) * 255
-    glow_col = np.array(hexrgb('1E6A4D')[::-1], np.float32) * 255
-    r = np.sqrt(((xx - CX) / 1.2) ** 2 + (yy - CY) ** 2)
-    g = np.exp(-(r / 600.0) ** 2)
-    # soft nebula: a few large faint blobs
-    neb = np.zeros((H, W), np.float32)
-    for (nx, ny, nr, na) in [(0.22, 0.30, 380, 0.35), (0.78, 0.22, 300, 0.25), (0.70, 0.78, 420, 0.22), (0.30, 0.75, 260, 0.18)]:
-        neb += na * np.exp(-(((xx - nx * W) ** 2 + (yy - ny * H) ** 2) / (2 * nr ** 2)))
-    img = base + (glow_col - base) * (g[..., None] * 0.78 + neb[..., None] * 0.35)
-    bg0 = np.clip(img, 0, 255).astype(np.uint8)
-    delta = np.clip((glow_col - base) * (g[..., None] * 0.16), 0, 255).astype(np.uint8)
-    # planets in two corners, drawn with cairo for clean antialiased rims
-    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, W, H)
-    a = np.ndarray((H, W, 4), np.uint8, buffer=surf.get_data()); a[:, :, :3] = bg0; a[:, :, 3] = 255; surf.mark_dirty()
+# ============================================================ deep-space background with parallax layers
+PAD_X, PAD_Y = 140, 90  # oversize so layers can drift without showing edges
+LW, LH = W + 2 * PAD_X, H + 2 * PAD_Y
+
+def value_noise(h, w, octaves, seed, base=4):
+    r = np.random.default_rng(seed)
+    out = np.zeros((h, w), np.float32); amp, tot = 1.0, 0.0
+    for o in range(octaves):
+        gh, gw = base * 2 ** o, int(base * 2 ** o * w / h)
+        g = r.random((gh + 1, gw + 1)).astype(np.float32)
+        out += amp * cv2.resize(g, (w, h), interpolation=cv2.INTER_CUBIC); tot += amp; amp *= 0.5
+    return out / tot
+
+def bgr(c): return np.array(c[::-1], np.float32) * 255
+
+def make_far_layer():
+    yy, xx = np.mgrid[0:LH, 0:LW].astype(np.float32)
+    img = np.zeros((LH, LW, 3), np.float32) + bgr(hexrgb('010705'))
+    # nebula clouds (forest greens)
+    n1 = value_noise(LH, LW, 6, 1); n2 = value_noise(LH, LW, 5, 2, base=3)
+    cloud = np.clip((n1 - 0.42) * 2.2, 0, 1) ** 1.6
+    wisps = np.clip((n2 - 0.5) * 3.0, 0, 1) ** 2
+    # milky-way band: diagonal from lower-left to upper-right
+    d = ((xx - LW * 0.5) * 0.42 + (yy - LH * 0.5) * 0.91)
+    band = np.exp(-(d / 260.0) ** 2)
+    img += bgr(hexrgb('0E3B2B')) * (cloud * (0.35 + 0.9 * band))[..., None]
+    img += bgr(hexrgb('2A8A62')) * (wisps * band * 0.55)[..., None]
+    img += bgr(hexrgb('123F30')) * (band * 0.35)[..., None]
+    # dark dust lane through the band
+    lane = np.exp(-((d - 40) / 70.0) ** 2) * np.clip((value_noise(LH, LW, 5, 7) - 0.35) * 2, 0, 1)
+    img *= (1 - 0.55 * lane)[..., None]
+    img = np.clip(img, 0, 255).astype(np.uint8)
+    # stars, denser in the band
+    r = np.random.default_rng(9)
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, LW, LH)
+    a = np.ndarray((LH, LW, 4), np.uint8, buffer=surf.get_data()); a[:, :, :3] = img; a[:, :, 3] = 255; surf.mark_dirty()
     ctx = cairo.Context(surf)
-    gsurf = cairo.ImageSurface(cairo.FORMAT_ARGB32, W // 4, H // 4); gctx = cairo.Context(gsurf); gctx.scale(0.25, 0.25)
-    for (px, py, pr, light_ang) in [(W + 160, H + 640, 980, -2.2), (-260, -330, 600, 0.9)]:
-        body = cairo.RadialGradient(px + pr * 0.35 * math.cos(light_ang), py + pr * 0.35 * math.sin(light_ang), pr * 0.2, px, py, pr)
-        body.add_color_stop_rgba(0, *rgba(hexrgb('0E3A2C'), 1)); body.add_color_stop_rgba(1, *rgba(hexrgb('07221A'), 1))
-        ctx.arc(px, py, pr, 0, TAU); ctx.set_source(body); ctx.fill()
-        # rim light on the side facing the centre
-        for k, (wd, al) in enumerate(((3.0, 0.55), (10, 0.10))):
-            ctx.set_line_width(wd)
-            span = 0.9
-            grad = cairo.LinearGradient(px + pr * math.cos(light_ang - span), py + pr * math.sin(light_ang - span), px + pr * math.cos(light_ang + span), py + pr * math.sin(light_ang + span))
-            grad.add_color_stop_rgba(0, *rgba(MINT, 0)); grad.add_color_stop_rgba(0.5, *rgba(MINT, al)); grad.add_color_stop_rgba(1, *rgba(MINT, 0))
-            ctx.arc(px, py, pr - wd / 2, light_ang - span, light_ang + span); ctx.set_source(grad); ctx.stroke()
-        gctx.set_line_width(14); gctx.set_source_rgba(*rgba(MINT, 0.35)); gctx.arc(px, py, pr, light_ang - 0.5, light_ang + 0.5); gctx.stroke()
-    surf.flush(); gsurf.flush()
+    for _ in range(5200):
+        x, y = r.uniform(0, LW), r.uniform(0, LH)
+        dd = ((x - LW * 0.5) * 0.42 + (y - LH * 0.5) * 0.91)
+        if r.random() > 0.35 + 0.65 * math.exp(-(dd / 300.0) ** 2): continue
+        m = r.random() ** 3
+        col = (0.80 + 0.2 * r.random(), 1.0, 0.88 + 0.1 * r.random())
+        ctx.set_source_rgba(*col, 0.25 + 0.6 * m); ctx.arc(x, y, 0.45 + 1.1 * m, 0, TAU); ctx.fill()
+    # distant spiral galaxy
+    gx, gy = LW * 0.64, LH * 0.16
+    ctx.save(); ctx.translate(gx, gy); ctx.rotate(-0.45); ctx.scale(1, 0.38)
+    core = cairo.RadialGradient(0, 0, 0, 0, 0, 120)
+    core.add_color_stop_rgba(0, *rgba(MINT_HI, 0.55)); core.add_color_stop_rgba(0.15, *rgba(MINT, 0.25)); core.add_color_stop_rgba(1, *rgba(GREEN, 0))
+    ctx.arc(0, 0, 120, 0, TAU); ctx.set_source(core); ctx.fill()
+    for arm in range(2):
+        for k in range(220):
+            u = k / 220
+            ang = arm * math.pi + u * 3.6
+            rr = 10 + u * 105
+            ctx.set_source_rgba(*rgba(MINT, 0.10 * (1 - u))); ctx.arc(rr * math.cos(ang) + r.normal(0, 4), rr * math.sin(ang) + r.normal(0, 4), 2.2 * (1 - u) + 0.6, 0, TAU); ctx.fill()
+    ctx.restore()
+    # small distant ringed planet
+    px, py, pr = LW * 0.83, LH * 0.25, 38
+    ctx.save(); ctx.translate(px, py); ctx.rotate(-0.35)
+    ctx.set_line_width(3); ctx.set_source_rgba(*rgba(MINT, 0.35)); ctx.save(); ctx.scale(1, 0.28); ctx.arc(0, 0, pr * 2.0, math.pi, TAU); ctx.restore(); ctx.stroke()
+    pg = cairo.RadialGradient(-pr * 0.4, -pr * 0.4, 2, 0, 0, pr)
+    pg.add_color_stop_rgba(0, *rgba(hexrgb('6FCF9F'), 1)); pg.add_color_stop_rgba(0.6, *rgba(hexrgb('1F6E50'), 1)); pg.add_color_stop_rgba(1, *rgba(hexrgb('06221A'), 1))
+    ctx.arc(0, 0, pr, 0, TAU); ctx.set_source(pg); ctx.fill()
+    ctx.set_source_rgba(*rgba(MINT, 0.55)); ctx.save(); ctx.scale(1, 0.28); ctx.arc(0, 0, pr * 2.0, 0, math.pi); ctx.restore(); ctx.stroke()
+    ctx.restore()
+    surf.flush()
     out = a[:, :, :3].copy()
-    gl = np.ndarray((H // 4, W // 4, 4), np.uint8, buffer=gsurf.get_data())[:, :, :3]
-    gl = cv2.resize(cv2.GaussianBlur(gl, (0, 0), 6), (W, H))
-    return cv2.add(out, gl), delta
+    return cv2.GaussianBlur(out, (0, 0), 0.6)
 
-BG0, BG_DELTA = make_background()
+def sphere_layer(cx, cy, R, light, albedo_fn, tint, rim_col, rim_w, h=LH, w=LW):
+    """lit sphere (premultiplied BGR + alpha) on a transparent layer"""
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    nx, ny = (xx - cx) / R, (yy - cy) / R
+    rr = nx ** 2 + ny ** 2
+    inside = rr <= 1.0
+    nz = np.sqrt(np.clip(1 - rr, 0, 1))
+    L = np.array(light, np.float32); L /= np.linalg.norm(L)
+    lam = np.clip(nx * L[0] + ny * L[1] + nz * L[2], 0, 1)
+    shade = 0.04 + 0.96 * lam ** 0.85
+    alb = albedo_fn(nx, ny, nz)
+    col = bgr(tint)[None, None, :] * (alb * shade)[..., None]
+    # atmospheric rim on the lit side
+    rim = np.clip((np.sqrt(rr) - (1 - rim_w)) / rim_w, 0, 1) ** 2 * np.clip(nx * L[0] + ny * L[1] + 0.25, 0, 1)
+    col += bgr(rim_col) * (rim * 1.4)[..., None]
+    alpha = np.clip((1.0 - np.sqrt(rr)) * R / 1.5, 0, 1) * inside
+    # outer glow halo
+    halo = np.exp(-np.clip(np.sqrt(rr) - 1, 0, None) * R / 26.0) * (~inside) * np.clip(nx * L[0] + ny * L[1] + 0.4, 0, 1) * 0.55
+    col_out = col * alpha[..., None] + bgr(rim_col) * (halo * 0.9)[..., None]
+    a_out = np.maximum(alpha, halo * 0.6)
+    return np.clip(col_out, 0, 255).astype(np.uint8), (np.clip(a_out, 0, 1) * 255).astype(np.uint8)
 
+def make_mid_layer():
+    tex = value_noise(LH, LW, 7, 21)
+    tex2 = value_noise(LH, LW, 4, 22, base=2)
+    rr_ = np.random.default_rng(5)
+    craters = [(rr_.uniform(-0.75, 0.75), rr_.uniform(-0.75, 0.75), rr_.uniform(0.04, 0.16)) for _ in range(18)]
+    maria = value_noise(LH, LW, 3, 41, base=2)
+    Lm = np.array([0.75, 0.45]); Lm /= np.linalg.norm(Lm)
+    def moon_albedo(nx, ny, nz):
+        al = 0.70 + 0.22 * (tex - 0.5) + 0.10 * (tex2 - 0.5)
+        al = al - 0.26 * np.clip((maria - 0.52) * 4, 0, 1)  # dark maria
+        for (cx_, cy_, cr) in craters:
+            vx, vy = (nx - cx_) / cr, (ny - cy_) / cr
+            d = np.sqrt(vx ** 2 + vy ** 2)
+            inside = np.clip(1 - d, 0, 1) > 0
+            al = al + np.where(inside, -0.05 - 0.22 * (vx * Lm[0] + vy * Lm[1]), 0) + 0.07 * np.exp(-((d - 1.0) / 0.12) ** 2)
+        return np.clip(al, 0, 1.2) * (0.75 + 0.25 * nz)
+    # moon, upper left, lit from the lower right (towards the scene centre)
+    mx, my, mr = PAD_X + 300, PAD_Y + 300, 172
+    m_col, m_a = sphere_layer(mx, my, mr, (0.75, 0.45, 0.45), moon_albedo, hexrgb('BFE3CF'), MINT, 0.06)
+    # big banded gas giant, lower right, partly off-frame
+    bands = value_noise(LH, LW, 3, 31, base=2)
+    def giant_albedo(nx, ny, nz):
+        lat = ny * 0.92 + nx * 0.38
+        return 0.40 + 0.30 * np.sin(lat * 13 + bands * 3.2) + 0.14 * np.sin(lat * 41 + bands) + 0.20 * bands
+    gx, gy, gr = PAD_X + W + 60, PAD_Y + H + 420, 760
+    g_col, g_a = sphere_layer(gx, gy, gr, (-0.70, -0.65, 0.35), giant_albedo, hexrgb('2E7D5B'), MINT, 0.05)
+    # combine (giant over moon not needed: they don't overlap)
+    a = np.maximum(m_a, g_a)
+    col = cv2.add(m_col, g_col)
+    return col, a
 
+FAR = make_far_layer()
+MID_COL, MID_A = make_mid_layer()
+
+# asteroids: (x, y, size, depth, seed) — depth > 1 means in front of the subject (blurred)
+ROCKS = [
+    (0.07, 0.58, 34, 0.7, 1), (0.91, 0.47, 26, 0.6, 2), (0.30, 0.10, 18, 0.45, 3),
+    (0.70, 0.86, 22, 0.75, 4), (0.97, 0.90, 95, 1.6, 5), (0.02, 0.06, 70, 1.5, 6),
+]
+def rock_poly(seed, size):
+    r = np.random.default_rng(seed)
+    n = r.integers(8, 12)
+    angs = np.sort(r.uniform(0, TAU, n))
+    rad = size * r.uniform(0.65, 1.0, n)
+    return np.stack([rad * np.cos(angs), rad * np.sin(angs)], 1)
+ROCK_SHAPES = [rock_poly(sd, sz) for (_, _, sz, _, sd) in ROCKS]
+
+def cam(t):
+    return 30 * wave(t, 1, 0.0), 18 * wave(t, 1, 1.4)
+
+def draw_rock(ctx, poly, x, y, ang, a, light_dir=(-0.8, -0.2)):
+    c, s_ = math.cos(ang), math.sin(ang)
+    P = [(x + px * c - py * s_, y + px * s_ + py * c) for px, py in poly]
+    cxr, cyr = x - light_dir[0] * 6, y - light_dir[1] * 6
+    n = len(P)
+    for i in range(n):
+        p1, p2 = P[i], P[(i + 1) % n]
+        mxp, myp = (p1[0] + p2[0]) / 2 - x, (p1[1] + p2[1]) / 2 - y
+        L = math.hypot(mxp, myp) + 1e-6
+        lit = max(0.0, (mxp * -light_dir[0] + myp * -light_dir[1]) / L)
+        b = 0.08 + 0.60 * lit
+        ctx.move_to(cxr, cyr); ctx.line_to(*p1); ctx.line_to(*p2); ctx.close_path()
+        ctx.set_source_rgba(0.03 + 0.16 * b, 0.06 + 0.30 * b, 0.05 + 0.22 * b, a); ctx.fill()
+    ctx.set_line_width(1.2)
+    for i in range(n):
+        p1, p2 = P[i], P[(i + 1) % n]
+        mxp, myp = (p1[0] + p2[0]) / 2 - x, (p1[1] + p2[1]) / 2 - y
+        L = math.hypot(mxp, myp) + 1e-6
+        lit = max(0.0, (mxp * -light_dir[0] + myp * -light_dir[1]) / L)
+        if lit > 0.3:
+            ctx.set_source_rgba(*rgba(MINT, 0.40 * lit * a)); ctx.move_to(*p1); ctx.line_to(*p2); ctx.stroke()
+
+# twinkling near stars
+NS = 90
+NSTAR = dict(x=rng.uniform(0, W, NS), y=rng.uniform(0, H, NS), s=rng.uniform(0.8, 2.2, NS), tw=rng.choice([1, 2, 3], NS), ph=rng.uniform(0, TAU, NS))
+FLARES = [(0.16, 0.20), (0.86, 0.16), (0.55, 0.06), (0.95, 0.66), (0.40, 0.93)]
+
+def background(t):
+    cx_, cy_ = cam(t)
+    def shift(img, k, interp=cv2.INTER_LINEAR):
+        M = np.float32([[1, 0, -PAD_X + cx_ * k], [0, 1, -PAD_Y + cy_ * k]])
+        return cv2.warpAffine(img, M, (W, H), flags=interp, borderMode=cv2.BORDER_REFLECT)
+    far = shift(FAR, 0.25)
+    mc, ma = shift(MID_COL, 0.55), shift(MID_A, 0.55)
+    inv = cv2.cvtColor(255 - ma, cv2.COLOR_GRAY2BGR)
+    out = cv2.add(cv2.multiply(far, inv, scale=1 / 255), mc)
+    return out
 # ============================================================ chart
 NC, SP, BW = 14, 68, 36
 CHART_L = CX - (NC - 1) * SP / 2
@@ -493,7 +632,7 @@ def draw_dust(ctx, t):
     xs = d['x'] + d['rad'] * np.cos(ang); ys = d['y'] + d['rad'] * 0.6 * np.sin(ang)
     tw = 0.55 + 0.45 * np.sin(TAU * d['tw'] * t / T + d['tph'])
     for x, y, z, w_ in zip(xs, ys, d['z'], tw):
-        ctx.set_source_rgba(*rgba(MINT, (0.08 + 0.30 * z) * w_)); ctx.arc(x, y, 0.6 + 1.5 * z, 0, TAU); ctx.fill()
+        ctx.set_source_rgba(*rgba(MINT, (0.05 + 0.20 * z) * w_)); ctx.arc(x, y, 0.5 + 1.2 * z, 0, TAU); ctx.fill()
 
 
 def draw_particles(ctx, g, pos, prev, alpha, moving, size):
@@ -514,11 +653,35 @@ GSURF = cairo.ImageSurface(cairo.FORMAT_ARGB32, W // 4, H // 4)
 def render(t):
     t = t % T
     arr = np.ndarray((H, W, 4), np.uint8, buffer=SURF.get_data())
-    arr[:, :, :3] = cv2.addWeighted(BG0, 1.0, BG_DELTA, 0.5 + 0.5 * wave(t, 1, -1.0), 0); arr[:, :, 3] = 255; SURF.mark_dirty()
+    arr[:, :, :3] = background(t); arr[:, :, 3] = 255; SURF.mark_dirty()
     garr = np.ndarray((H // 4, W // 4, 4), np.uint8, buffer=GSURF.get_data()); garr[:] = 0; GSURF.mark_dirty()
     ctx = cairo.Context(SURF); g = cairo.Context(GSURF); g.scale(0.25, 0.25)
     for c_ in (ctx, g): c_.set_line_cap(cairo.LINE_CAP_ROUND); c_.set_line_join(cairo.LINE_JOIN_ROUND)
-
+    camx, camy = cam(t)
+    # soft volumetric glow behind the subject
+    vg = cairo.RadialGradient(CX, CY, 40, CX, CY, 620)
+    vg.add_color_stop_rgba(0, *rgba(hexrgb('1F6E50'), 0.30 + 0.06 * wave(t, 1, -1.0))); vg.add_color_stop_rgba(1, *rgba(hexrgb('1F6E50'), 0))
+    ctx.set_source(vg); ctx.paint()
+    # near stars (twinkle, parallax 0.8)
+    ns = NSTAR
+    for x, y, sz, tw, ph in zip(ns['x'], ns['y'], ns['s'], ns['tw'], ns['ph']):
+        a = 0.35 + 0.5 * (0.5 + 0.5 * math.sin(TAU * tw * t / T + ph))
+        ctx.set_source_rgba(0.9, 1.0, 0.94, a); ctx.arc((x + camx * 0.8) % W, (y + camy * 0.8) % H, sz * 0.7, 0, TAU); ctx.fill()
+    for i, (fx, fy) in enumerate(FLARES):
+        x, y = fx * W + camx * 0.8, fy * H + camy * 0.8
+        a = 0.55 + 0.35 * math.sin(TAU * (i % 3 + 1) * t / T + i)
+        ctx.set_line_width(1.0)
+        for (dx_, dy_, L) in ((1, 0, 16), (0, 1, 16)):
+            gr = cairo.LinearGradient(x - dx_ * L, y - dy_ * L, x + dx_ * L, y + dy_ * L)
+            gr.add_color_stop_rgba(0, 1, 1, 1, 0); gr.add_color_stop_rgba(0.5, 0.9, 1, 0.94, a); gr.add_color_stop_rgba(1, 1, 1, 1, 0)
+            ctx.set_source(gr); ctx.move_to(x - dx_ * L, y - dy_ * L); ctx.line_to(x + dx_ * L, y + dy_ * L); ctx.stroke()
+        ctx.set_source_rgba(1, 1, 1, a); ctx.arc(x, y, 1.6, 0, TAU); ctx.fill()
+        g.set_source_rgba(*rgba(MINT, 0.6 * a)); g.arc(x, y, 7, 0, TAU); g.fill()
+    # distant asteroids behind the subject
+    for (fx, fy, sz, dep, sd), poly in zip(ROCKS, ROCK_SHAPES):
+        if dep > 1: continue
+        ang = sd + 0.25 * wave(t, 1, sd)
+        draw_rock(ctx, poly, fx * W + camx * dep, fy * H + camy * dep + 6 * wave(t, 1, sd * 2), ang, 0.9)
     draw_dust(ctx, t)
     draw_chart(ctx, g, t)
 
@@ -542,6 +705,18 @@ def render(t):
 
     SURF.flush(); GSURF.flush()
     frame = arr[:, :, :3].copy()
+    # foreground asteroids with depth-of-field blur
+    fg = cairo.ImageSurface(cairo.FORMAT_ARGB32, W // 2, H // 2); fc = cairo.Context(fg); fc.scale(0.5, 0.5)
+    for (fx, fy, sz, dep, sd), poly in zip(ROCKS, ROCK_SHAPES):
+        if dep <= 1: continue
+        ang = sd + 0.18 * wave(t, 1, sd)
+        draw_rock(fc, poly, fx * W + camx * dep, fy * H + camy * dep + 10 * wave(t, 1, sd), ang, 1.0)
+    fg.flush()
+    fa = np.ndarray((H // 2, W // 2, 4), np.uint8, buffer=fg.get_data())
+    fa = cv2.GaussianBlur(fa, (0, 0), 3.0)
+    fa = cv2.resize(fa, (W, H), interpolation=cv2.INTER_LINEAR)
+    inv = cv2.cvtColor(255 - fa[:, :, 3], cv2.COLOR_GRAY2BGR)
+    frame = cv2.add(cv2.multiply(frame, inv, scale=1 / 255), fa[:, :, :3])
     gl = garr[:, :, :3]
     glow = cv2.addWeighted(cv2.GaussianBlur(gl, (0, 0), 2.5), 0.9, cv2.GaussianBlur(gl, (0, 0), 9), 1.1, 0)
     return cv2.add(frame, cv2.resize(glow, (W, H), interpolation=cv2.INTER_LINEAR))
