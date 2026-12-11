@@ -1,12 +1,14 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
-import { rateLimit } from 'express-rate-limit';
+import { rateLimit, ipKeyGenerator } from 'express-rate-limit';
 import { one, q } from '../db.js';
 import { setSession, clearSession, publicUser, requireAuth } from '../auth.js';
 import { bad, isEmail, randomCode, HttpError } from '../util.js';
 
 const r = Router();
-const limiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 30, standardHeaders: 'draft-7', legacyHeaders: false, message: { error: 'Too many attempts — try again in a few minutes' } });
+// behind Cloudflare every request reaches us from a Cloudflare address, so count attempts per real visitor
+const visitor = (req) => ipKeyGenerator(String(req.get('cf-connecting-ip') || req.ip || ''));
+const limiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 30, standardHeaders: 'draft-7', legacyHeaders: false, keyGenerator: visitor, message: { error: 'Too many attempts — try again in a few minutes' } });
 
 r.post('/register', limiter, async (req, res) => {
   const { name, email, password, country, ref } = req.body || {};
