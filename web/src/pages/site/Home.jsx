@@ -40,9 +40,9 @@ function HeroVideo() {
     return () => mq.removeEventListener('change', apply);
   }, []);
   return (
-    <video ref={ref} className="hero-video" autoPlay muted loop playsInline preload="auto" poster="/media/myblocktrade-hero-poster.jpg" aria-hidden="true">
-      <source src="/media/myblocktrade-hero.webm" type="video/webm" />
-      <source src="/media/myblocktrade-hero.mp4" type="video/mp4" />
+    <video ref={ref} className="hero-video" autoPlay muted loop playsInline preload="auto" poster="/media/hero-loop-v4-poster.jpg" aria-hidden="true">
+      <source src="/media/hero-loop-v4.webm" type="video/webm" />
+      <source src="/media/hero-loop-v4.mp4" type="video/mp4" />
     </video>
   );
 }
