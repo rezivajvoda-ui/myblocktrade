@@ -152,7 +152,8 @@ table.table { width: 100%; border-collapse: collapse; font-size: 0.88rem; font-v
 .nav-cta { display: flex; gap: 10px; align-items: center; }
 .nav-toggle { display: none; background: none; border: 0; cursor: pointer; padding: 6px; flex-shrink: 0; color: var(--chalk); }
 .nav-toggle svg { width: 26px; height: 26px; }
-.logo { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; }
+.logo { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; min-width: 0; }
+.logo svg { flex-shrink: 0; }
 .logo-word { font-variation-settings: 'wdth' 125; font-weight: 850; letter-spacing: -0.02em; font-size: 1.15rem; line-height: 1; }
 
 .hero { padding: 72px 0 40px; }
