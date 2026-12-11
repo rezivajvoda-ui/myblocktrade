@@ -143,7 +143,8 @@ export function startSpace(hero) {
     }
     function rock(far, old) {                 // a small rock flowing past with the stars
       var r = old || { body: rockBody(1 + (Math.random() * 6 | 0), 2, 30 * Math.max(1.3, DPR), (Math.random() < 0.5 ? -1 : 1) * (0.03 + Math.random() * 0.06)) };
-      r.x = (Math.random() * 2 - 1) * 1.4; r.y = (Math.random() * 2 - 1) * 0.9; r.z = far ? FAR : 0.34 + Math.random() * 0.66; r.s = 0.0026 + Math.random() * 0.0066;
+      do { r.x = (Math.random() * 2 - 1) * 1.4; r.y = (Math.random() * 2 - 1) * 0.9; } while ((r.x / 0.42) * (r.x / 0.42) + (r.y / 0.3) * (r.y / 0.3) < 1);   // keep the middle clear for the graphic
+      r.z = far ? FAR : 0.34 + Math.random() * 0.66; r.s = 0.0026 + Math.random() * 0.0066;
       r.vx = (Math.random() - 0.5) * 0.01;
       return r;
     }
@@ -170,14 +171,15 @@ export function startSpace(hero) {
       }
       return c;
     }
-    function bigRocks() {                    // the close asteroids, placed towards the edges so the middle stays clear
-      var phone = W < 640, base = Math.max(46, Math.min(96, 0.075 * Math.min(W, H * 1.4))), head = 0.22 + Math.random() * 0.2;   // all drift the same way, like a passing field
-      var slots = phone ? [[0.1, 0.17, 0.75], [0.9, 0.47, 0.95], [0.16, 0.6, 0.55]]
-                        : [[0.07, 0.32, 1], [0.93, 0.17, 0.6], [0.88, 0.66, 0.8], [0.24, 0.1, 0.38], [0.7, 0.44, 0.32]];
+    function bigRocks() {                    // the close asteroids, each kept in a band at the left or right edge so the middle stays clear
+      var phone = W < 640, base = Math.max(40, Math.min(80, 0.062 * Math.min(W, H * 1.4)));
+      // [x, y, size, band from, band to]
+      var slots = phone ? [[0.06, 0.2, 0.6, -0.04, 0.1], [0.94, 0.5, 0.7, 0.9, 1.04], [0.05, 0.66, 0.45, -0.04, 0.1]]
+                        : [[0.08, 0.3, 0.62, 0.02, 0.17], [0.93, 0.17, 0.56, 0.84, 0.98], [0.9, 0.66, 0.66, 0.83, 0.98], [0.15, 0.08, 0.36, 0.03, 0.18], [0.86, 0.42, 0.3, 0.82, 0.96]];
       return slots.map(function (s, i) {
         var size = base * s[2] * (0.9 + Math.random() * 0.2);
-        return { x: (s[0] + (Math.random() - 0.5) * 0.04) * W, y: (s[1] + (Math.random() - 0.5) * 0.04) * H, size: size,
-                 vx: Math.cos(head + (Math.random() - 0.5) * 0.16) * (4 + 9 * s[2]), vy: Math.sin(head + (Math.random() - 0.5) * 0.16) * (4 + 9 * s[2]),
+        return { x: s[0] * W, y: (s[1] + (Math.random() - 0.5) * 0.04) * H, size: size, x0: s[3] * W, x1: s[4] * W,
+                 vx: (Math.random() - 0.5) * 3, vy: 3 + 7 * s[2] + Math.random() * 2,
                  body: rockBody(11 + i * 3 + (Math.random() * 3 | 0), size > 50 ? 4 : 3, Math.min(240, size * Math.min(2.4, DPR * 1.3)), (i % 2 ? -1 : 1) * (0.022 + Math.random() * 0.03)) };
       });
     }
@@ -254,8 +256,9 @@ export function startSpace(hero) {
         bigs.forEach(function (b) {
           if (!REDUCE) {
             b.x += b.vx * dt; b.y += b.vy * dt; b.body.ang += b.body.spin * dt;
-            var m = b.size;                       // gone off the right or the bottom: come back in from the left or the top, on a new line
-            if (b.x > W + m) { b.x = -m; b.y = Math.random() * H * 0.75; } else if (b.y > H + m) { b.y = -m; b.x = Math.random() * W * 0.8; }
+            var m = b.size;                       // drifts down its side band; gone off the bottom, it comes back in at the top of the same band
+            if (b.x < b.x0 || b.x > b.x1) { b.vx = -b.vx; b.x = Math.max(b.x0, Math.min(b.x1, b.x)); }
+            if (b.y > H + m) { b.y = -m; b.x = b.x0 + Math.random() * (b.x1 - b.x0); }
           }
           var x = b.x, y = b.y;
           fg.drawImage(b.body.cv, x - b.size / 2, y - b.size / 2, b.size, b.size);
