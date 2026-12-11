@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import { Menu, X } from 'lucide-react';
 import { Logo } from '../../components/ui.jsx';
@@ -23,11 +23,19 @@ export default function SiteLayout() {
   const loc = useLocation();
   const close = () => setOpen(false);
   const anchor = (hash) => (loc.pathname === '/' ? hash : `/${hash}`);
+  const [atTop, setAtTop] = useState(true);
+  useEffect(() => {
+    const f = () => setAtTop(window.scrollY < 40);
+    f();
+    window.addEventListener('scroll', f, { passive: true });
+    return () => window.removeEventListener('scroll', f);
+  }, []);
+  const overHero = loc.pathname === '/' && atTop && !open;
 
   return (
     <div className="site">
       {settings.announcement && <div className="announce">{settings.announcement}</div>}
-      <header className="nav">
+      <header className={`nav ${overHero ? 'nav-over' : ''}`}>
         <div className="wrap">
           <Logo />
           <nav className={`nav-links ${open ? 'open' : ''}`} aria-label="Main">

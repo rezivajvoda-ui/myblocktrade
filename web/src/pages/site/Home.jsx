@@ -1,20 +1,19 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useApp } from '../../lib/store.jsx';
 import { get } from '../../lib/api.js';
 import { usePrices } from '../../lib/socket.js';
 import { money, pct, price, base, plainPct } from '../../lib/format.js';
-import EnvelopeChart from '../../components/EnvelopeChart.jsx';
 import ProgramPicker from '../../components/ProgramPicker.jsx';
 import { FaqList } from './Faq.jsx';
 import { LeaderTable } from './Leaderboard.jsx';
 
 function Markets() {
   const prices = usePrices();
-  const syms = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'XRPUSDT'].filter((x) => prices[x]);
+  const syms = ['BTCUSDT', 'ETHUSDT'].filter((x) => prices[x]);
   return (
     <div className="markets" aria-label="Live prices">
-      <span>Live prices</span>
+      <span className="live-dot">Live</span>
       {syms.map((x) => (
         <span key={x}>
           <b>{base(x)}</b>
@@ -23,6 +22,27 @@ function Markets() {
         </span>
       ))}
     </div>
+  );
+}
+
+const sizeShort = (n) => (n >= 1000 ? `$${Math.round(n / 1000)}K` : `$${n}`);
+
+function HeroVideo() {
+  const ref = useRef(null);
+  useEffect(() => {
+    const v = ref.current;
+    if (!v) return undefined;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const apply = () => { if (mq.matches) v.pause(); else v.play().catch(() => {}); };
+    apply();
+    mq.addEventListener('change', apply);
+    return () => mq.removeEventListener('change', apply);
+  }, []);
+  return (
+    <video ref={ref} className="hero-video" autoPlay muted loop playsInline preload="auto" poster="/media/myblocktrade-hero-poster.jpg" aria-hidden="true">
+      <source src="/media/myblocktrade-hero.webm" type="video/webm" />
+      <source src="/media/myblocktrade-hero.mp4" type="video/mp4" />
+    </video>
   );
 }
 
@@ -46,7 +66,6 @@ export default function Home() {
 
   const list = programs || [];
   const heroProgram = list.find((p) => p.type === 'one_step') || list.find((p) => p.rules?.phases?.length) || null;
-  const heroSize = heroProgram?.sizes?.find((s) => s.size === 10000)?.size || heroProgram?.sizes?.[0]?.size || 10000;
   const maxSize = Math.max(0, ...list.flatMap((p) => p.sizes.map((s) => s.size)));
   const maxSplit = Math.max(0, ...list.map((p) => p.rules?.profit_split || 0));
   const maxLev = Math.max(1, ...list.map((p) => p.rules?.max_leverage || 1));
@@ -54,20 +73,25 @@ export default function Home() {
 
   return (
     <>
-      <section className="hero">
-        <div className="wrap hero-grid">
-          <div>
-            <h1 className="display h1">Trade crypto with our capital.</h1>
-            <p className="lede">
-              Pass a challenge on live market prices and trade a funded account of up to {money(maxSize || 200000, 0)}. Keep up to {maxSplit || 80}% of the profit, paid in USDT. {(settings.symbols || []).length || 30} pairs, leverage up to 1:{maxLev}, no time limits.
+      <section className="hero-v">
+        <HeroVideo />
+        <div className="hero-v-inner">
+          <div className="hero-title-wrap">
+            <h1 className="hero-title">
+              <span className="l1">Prove it.</span>
+              <span className="l2">We fund it.</span>
+            </h1>
+            <p className="hero-blurb">
+              Trade live crypto markets.<br />
+              Get funded up to {sizeShort(maxSize || 200000)}.<br />
+              Keep up to {maxSplit || 80}% of the profit.
             </p>
-            <div className="hero-actions">
-              <a className="btn btn-primary btn-lg" href="#programs">Choose a challenge</a>
-              <a className="btn btn-ghost btn-lg" href="#rules">Read the rules</a>
-            </div>
-            <Markets />
           </div>
-          {heroProgram && <EnvelopeChart program={heroProgram} size={heroSize} />}
+          <div className="hero-foot">
+            <Markets />
+            <a className="btn btn-primary btn-lg" href="#programs">Start a challenge</a>
+            <span />
+          </div>
         </div>
       </section>
 
