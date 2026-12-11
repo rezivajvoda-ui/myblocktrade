@@ -1,0 +1,268 @@
+import { Router } from 'express';
+import { many, one, q, getSettings, saveSettings } from '../db.js';
+import { requireAdmin, publicUser } from '../auth.js';
+import { engine } from '../engine/engine.js';
+import { markOrderPaid, grantAccount } from '../services.js';
+import { bad, notFound } from '../util.js';
+import { DEFAULT_SETTINGS } from '../defaults.js';
+
+const r = Router();
+r.use(requireAdmin);
+
+r.get('/stats', async (_req, res) => {
+  const s = await one(`
+    SELECT
+      (SELECT COALESCE(sum(amount),0) FROM orders WHERE status='paid') AS revenue,
+      (SELECT COALESCE(sum(amount),0) FROM orders WHERE status='paid' AND paid_at > now() - interval '30 days') AS revenue_30d,
+      (SELECT count(*)::int FROM orders WHERE status='paid' AND kind='challenge') AS challenges_sold,
+      (SELECT count(*)::int FROM users WHERE role='trader') AS traders,
+      (SELECT count(*)::int FROM accounts WHERE status='active' AND phase<>'funded') AS in_evaluation,
+      (SELECT count(*)::int FROM accounts WHERE status='active' AND phase='funded') AS funded,
+      (SELECT count(*)::int FROM accounts WHERE status='review') AS in_review,
+      (SELECT count(*)::int FROM accounts WHERE status='awaiting_fee') AS awaiting_fee,
+      (SELECT count(*)::int FROM accounts WHERE status='failed') AS failed,
+      (SELECT count(*)::int FROM payouts WHERE status IN ('requested','approved')) AS payouts_pending,
+      (SELECT COALESCE(sum(amount),0) FROM payouts WHERE status IN ('requested','approved')) AS payouts_pending_amount,
+      (SELECT COALESCE(sum(amount),0) FROM payouts WHERE status='paid') AS payouts_paid,
+      (SELECT COALESCE(sum(amount),0) FROM commissions WHERE status='pending') AS commissions_pending,
+      (SELECT count(*)::int FROM positions WHERE status='open') AS open_positions
+  `);
+  const daily = await many(`
+    SELECT to_char(d, 'YYYY-MM-DD') AS day, COALESCE(sum(o.amount),0) AS revenue, count(o.id)::int AS orders
+    FROM generate_series(current_date - 29, current_date, interval '1 day') d
+    LEFT JOIN orders o ON o.status='paid' AND o.paid_at::date = d::date
+    GROUP BY d ORDER BY d`);
+  const byProgram = await many(`
+    SELECT p.name, count(o.id)::int AS orders, COALESCE(sum(o.amount),0) AS revenue
+    FROM orders o JOIN programs p ON p.id=o.program_id WHERE o.status='paid' GROUP BY p.name ORDER BY revenue DESC`);
+  res.json({ stats: s, daily, byProgram, engine: { loaded: engine.accounts.size } });
+});
+
+// ---------- programs ----------
+function cleanProgram(b) {
+  const types = ['one_step', 'two_step', 'instant', 'pay_after_pass'];
+  if (!b.name || !b.slug) throw bad('Name and slug are required');
+  if (!types.includes(b.type)) throw bad('Invalid program type');
+  const rules = b.rules || {};
+  const phases = (rules.phases || []).map((p, i) => ({
+    name: String(p.name || `Phase ${i + 1}`),
+    profit_target: Number(p.profit_target) || 0,
+    daily_loss: Number(p.daily_loss) || 0,
+    max_loss: Number(p.max_loss) || 0,
+    min_days: Math.max(0, Math.floor(Number(p.min_days) || 0)),
+  }));
+  const expected = { one_step: 1, two_step: 2, instant: 0, pay_after_pass: 1 }[b.type];
+  if (phases.length !== expected) throw bad(`A ${b.type.replace(/_/g, ' ')} program needs ${expected} evaluation phase(s)`);
+  if (phases.some((p) => p.profit_target <= 0)) throw bad('Every phase needs a profit target');
+  const sizes = (b.sizes || []).map((s) => ({
+    size: Number(s.size), price: Number(s.price), ...(b.type === 'pay_after_pass' ? { pass_fee: Number(s.pass_fee) || 0 } : {}),
+  })).filter((s) => s.size > 0 && s.price >= 0).sort((a, z) => a.size - z.size);
+  if (!sizes.length) throw bad('Add at least one account size');
+  return {
+    slug: String(b.slug).toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 40),
+    name: String(b.name).slice(0, 60), type: b.type, tagline: b.tagline || '', description: b.description || '',
+    active: b.active !== false, sort_order: Number(b.sort_order) || 0,
+    rules: {
+      phases,
+      funded: { daily_loss: Number(rules.funded?.daily_loss) || 0, max_loss: Number(rules.funded?.max_loss) || 0 },
+      drawdown: rules.drawdown === 'trailing' ? 'trailing' : 'static',
+      max_leverage: Math.max(1, Math.min(200, Math.floor(Number(rules.max_leverage) || 1))),
+      profit_split: Math.max(0, Math.min(100, Number(rules.profit_split) || 0)),
+    },
+    sizes,
+  };
+}
+
+r.get('/programs', async (_req, res) => {
+  res.json({ programs: await many('SELECT * FROM programs ORDER BY sort_order, id') });
+});
+r.post('/programs', async (req, res) => {
+  const p = cleanProgram(req.body || {});
+  const row = await one(
+    `INSERT INTO programs (slug, name, type, tagline, description, active, sort_order, rules, sizes) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+    [p.slug, p.name, p.type, p.tagline, p.description, p.active, p.sort_order, JSON.stringify(p.rules), JSON.stringify(p.sizes)],
+  );
+  res.json({ program: row });
+});
+r.put('/programs/:id', async (req, res) => {
+  const p = cleanProgram(req.body || {});
+  const row = await one(
+    `UPDATE programs SET slug=$2, name=$3, type=$4, tagline=$5, description=$6, active=$7, sort_order=$8, rules=$9, sizes=$10, updated_at=now() WHERE id=$1 RETURNING *`,
+    [req.params.id, p.slug, p.name, p.type, p.tagline, p.description, p.active, p.sort_order, JSON.stringify(p.rules), JSON.stringify(p.sizes)],
+  );
+  if (!row) throw notFound();
+  res.json({ program: row, note: 'Changes apply to new purchases. Existing accounts keep the rules they were bought with.' });
+});
+
+// ---------- orders ----------
+r.get('/orders', async (req, res) => {
+  const status = req.query.status;
+  const orders = await many(
+    `SELECT o.*, u.email, u.name AS user_name, p.name AS program_name FROM orders o JOIN users u ON u.id=o.user_id LEFT JOIN programs p ON p.id=o.program_id
+     ${status ? 'WHERE o.status=$1' : ''} ORDER BY o.id DESC LIMIT 500`,
+    status ? [status] : [],
+  );
+  res.json({ orders });
+});
+r.post('/orders/:id/mark-paid', async (req, res) => {
+  const out = await markOrderPaid(Number(req.params.id), { provider: 'admin' });
+  res.json({ ok: true, accountId: out.accountId });
+});
+r.post('/orders/:id/cancel', async (req, res) => {
+  await q(`UPDATE orders SET status='cancelled' WHERE id=$1 AND status='pending'`, [req.params.id]);
+  res.json({ ok: true });
+});
+
+// ---------- accounts ----------
+r.get('/accounts', async (req, res) => {
+  const { status, phase, search } = req.query;
+  const where = [];
+  const params = [];
+  if (status) { params.push(status); where.push(`a.status=$${params.length}`); }
+  if (phase) { params.push(phase); where.push(`a.phase=$${params.length}`); }
+  if (search) { params.push(`%${search}%`); where.push(`(a.login ILIKE $${params.length} OR u.email ILIKE $${params.length} OR u.name ILIKE $${params.length})`); }
+  const rows = await many(
+    `SELECT a.*, u.email, u.name AS user_name FROM accounts a JOIN users u ON u.id=a.user_id ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY a.updated_at DESC LIMIT 500`,
+    params,
+  );
+  res.json({
+    accounts: rows.map((a) => {
+      const live = engine.accounts.get(Number(a.id));
+      return { ...a, equity: live ? engine.metrics(live).equity : Number(a.equity), open_positions: live ? live.positions.length : 0 };
+    }),
+  });
+});
+r.get('/accounts/:id', async (req, res) => {
+  const acc = await one('SELECT a.*, u.email, u.name AS user_name, u.country FROM accounts a JOIN users u ON u.id=a.user_id WHERE a.id=$1', [req.params.id]);
+  if (!acc) throw notFound();
+  const live = await engine.getView(acc.id);
+  const trades = await many(`SELECT * FROM positions WHERE account_id=$1 AND status='closed' ORDER BY closed_at DESC LIMIT 500`, [acc.id]);
+  const events = await many('SELECT * FROM account_events WHERE account_id=$1 ORDER BY id DESC', [acc.id]);
+  res.json({ account: acc, live, trades, events });
+});
+r.post('/accounts/:id/approve', async (req, res) => {
+  const acc = await one('SELECT status FROM accounts WHERE id=$1', [req.params.id]);
+  if (!acc) throw notFound();
+  if (acc.status !== 'review') throw bad('Only accounts under review can be funded');
+  await engine.fundAccount(Number(req.params.id));
+  res.json({ ok: true });
+});
+r.post('/accounts/:id/fail', async (req, res) => {
+  await engine.adminFail(Number(req.params.id), (req.body?.reason || 'Closed by admin').slice(0, 300));
+  res.json({ ok: true });
+});
+r.post('/accounts/:id/note', async (req, res) => {
+  if (!req.body?.message) throw bad('Message required');
+  await q(`INSERT INTO account_events (account_id, type, message) VALUES ($1,'admin_note',$2)`, [req.params.id, String(req.body.message).slice(0, 1000)]);
+  res.json({ ok: true });
+});
+r.post('/accounts/grant', async (req, res) => {
+  const { email, program_id, size } = req.body || {};
+  const u = await one('SELECT id FROM users WHERE email=$1', [String(email || '').trim().toLowerCase()]);
+  if (!u) throw bad('No user with that email');
+  const out = await grantAccount({ userId: u.id, programId: Number(program_id), size: Number(size) });
+  res.json({ ok: true, accountId: out.accountId });
+});
+
+// ---------- payouts ----------
+r.get('/payouts', async (req, res) => {
+  const payouts = await many(
+    `SELECT p.*, u.email, u.name AS user_name, a.login, a.account_size FROM payouts p JOIN users u ON u.id=p.user_id JOIN accounts a ON a.id=p.account_id ORDER BY (p.status IN ('requested','approved')) DESC, p.id DESC LIMIT 500`,
+  );
+  res.json({ payouts });
+});
+r.post('/payouts/:id/approve', async (req, res) => {
+  const p = await one(`UPDATE payouts SET status='approved', admin_note=$2 WHERE id=$1 AND status='requested' RETURNING *`, [req.params.id, req.body?.note || null]);
+  if (!p) throw bad('Payout is not in requested state');
+  res.json({ payout: p });
+});
+r.post('/payouts/:id/paid', async (req, res) => {
+  const tx = String(req.body?.tx_hash || '').trim();
+  if (!tx) throw bad('Enter the transaction hash');
+  const p = await one(`UPDATE payouts SET status='paid', tx_hash=$2, processed_at=now() WHERE id=$1 AND status IN ('requested','approved') RETURNING *`, [req.params.id, tx]);
+  if (!p) throw bad('Payout cannot be marked paid');
+  await q(`INSERT INTO account_events (account_id, type, message) VALUES ($1,'payout_paid',$2)`, [p.account_id, `Payout of $${Number(p.amount).toFixed(2)} sent`]);
+  res.json({ payout: p });
+});
+r.post('/payouts/:id/reject', async (req, res) => {
+  const p = await one(`UPDATE payouts SET status='rejected', admin_note=$2, processed_at=now() WHERE id=$1 AND status IN ('requested','approved') RETURNING *`, [req.params.id, req.body?.note || null]);
+  if (!p) throw bad('Payout cannot be rejected');
+  await engine.restoreProfit(p.account_id, Number(p.gross_profit));
+  await q(`INSERT INTO account_events (account_id, type, message) VALUES ($1,'payout_rejected',$2)`, [p.account_id, `Payout rejected${p.admin_note ? ': ' + p.admin_note : ''} — profit returned to the account`]);
+  res.json({ payout: p });
+});
+
+// ---------- users ----------
+r.get('/users', async (req, res) => {
+  const search = req.query.search ? `%${req.query.search}%` : null;
+  const users = await many(
+    `SELECT u.*, (SELECT count(*)::int FROM accounts a WHERE a.user_id=u.id) AS accounts,
+       (SELECT COALESCE(sum(amount),0) FROM orders o WHERE o.user_id=u.id AND o.status='paid') AS spent,
+       r.email AS referred_by_email
+     FROM users u LEFT JOIN users r ON r.id=u.referred_by
+     ${search ? 'WHERE u.email ILIKE $1 OR u.name ILIKE $1' : ''} ORDER BY u.id DESC LIMIT 500`,
+    search ? [search] : [],
+  );
+  res.json({ users: users.map((u) => ({ ...publicUser(u), status: u.status, accounts: u.accounts, spent: u.spent, referred_by_email: u.referred_by_email, last_login_at: u.last_login_at })) });
+});
+r.patch('/users/:id', async (req, res) => {
+  const { role, status } = req.body || {};
+  if (Number(req.params.id) === req.user.id) throw bad('You cannot change your own role or status');
+  if (role && !['trader', 'admin'].includes(role)) throw bad('Invalid role');
+  if (status && !['active', 'banned'].includes(status)) throw bad('Invalid status');
+  const u = await one('UPDATE users SET role=COALESCE($2, role), status=COALESCE($3, status) WHERE id=$1 RETURNING *', [req.params.id, role || null, status || null]);
+  if (!u) throw notFound();
+  res.json({ user: publicUser(u) });
+});
+
+// ---------- coupons ----------
+r.get('/coupons', async (_req, res) => res.json({ coupons: await many('SELECT * FROM coupons ORDER BY id DESC') }));
+r.post('/coupons', async (req, res) => {
+  const { code, percent_off, max_uses, expires_at } = req.body || {};
+  if (!code || !/^[A-Za-z0-9_-]{3,30}$/.test(code)) throw bad('Code must be 3–30 letters/numbers');
+  const pct = Number(percent_off);
+  if (!(pct > 0 && pct <= 100)) throw bad('Discount must be between 1 and 100%');
+  const c = await one(
+    `INSERT INTO coupons (code, percent_off, max_uses, expires_at) VALUES ($1,$2,$3,$4) ON CONFLICT (code) DO NOTHING RETURNING *`,
+    [code.toUpperCase(), pct, max_uses ? Number(max_uses) : null, expires_at || null],
+  );
+  if (!c) throw bad('That code already exists');
+  res.json({ coupon: c });
+});
+r.patch('/coupons/:id', async (req, res) => {
+  const c = await one('UPDATE coupons SET active=$2 WHERE id=$1 RETURNING *', [req.params.id, !!req.body?.active]);
+  res.json({ coupon: c });
+});
+
+// ---------- affiliates ----------
+r.get('/commissions', async (_req, res) => {
+  const rows = await many(
+    `SELECT c.*, u.email AS affiliate_email, u.name AS affiliate_name, u.payout_wallet, u.payout_network, o.amount AS order_amount
+     FROM commissions c JOIN users u ON u.id=c.affiliate_user_id JOIN orders o ON o.id=c.order_id ORDER BY (c.status='pending') DESC, c.id DESC LIMIT 500`,
+  );
+  res.json({ commissions: rows });
+});
+r.post('/commissions/:id/paid', async (req, res) => {
+  await q(`UPDATE commissions SET status='paid', paid_at=now() WHERE id=$1`, [req.params.id]);
+  res.json({ ok: true });
+});
+
+// ---------- settings ----------
+r.get('/settings', async (_req, res) => res.json({ settings: await getSettings(), keys: Object.keys(DEFAULT_SETTINGS) }));
+r.put('/settings', async (req, res) => {
+  const patch = { ...(req.body || {}) };
+  if (patch.symbols) {
+    patch.symbols = [...new Set(String(Array.isArray(patch.symbols) ? patch.symbols.join(',') : patch.symbols).split(/[\s,]+/).map((s) => s.toUpperCase()).filter((s) => /^[A-Z0-9]{2,20}$/.test(s)))];
+    if (!patch.symbols.length) throw bad('Keep at least one symbol');
+  }
+  if (patch.payout_networks && !Array.isArray(patch.payout_networks)) patch.payout_networks = String(patch.payout_networks).split(',').map((s) => s.trim()).filter(Boolean);
+  for (const k of ['commission_pct', 'spread_bps', 'min_notional', 'affiliate_pct', 'payout_interval_days', 'min_payout', 'first_payout_after_days', 'day_reset_utc_hour']) {
+    if (k in patch) patch[k] = Number(patch[k]) || 0;
+  }
+  if ('auto_fund' in patch) patch.auto_fund = !!patch.auto_fund;
+  const s = await saveSettings(patch);
+  await engine.reloadSettings();
+  res.json({ settings: s });
+});
+
+export default r;
