@@ -11,6 +11,7 @@ import cv2
 import numpy as np
 
 W, H, FPS, T = 1920, 1080, 30, 7.0
+SUBJECT_ONLY = True  # black background: the site draws the space behind it and blends the video with 'screen'
 CX, CY = W / 2, H / 2
 TAU = math.tau
 
@@ -161,8 +162,8 @@ def make_mid_layer():
     col = cv2.add(m_col, g_col)
     return col, a
 
-FAR = make_far_layer()
-MID_COL, MID_A = make_mid_layer()
+FAR = None if SUBJECT_ONLY else make_far_layer()
+MID_COL, MID_A = (None, None) if SUBJECT_ONLY else make_mid_layer()
 
 # asteroids: (x, y, size, depth, seed) — depth > 1 means in front of the subject (blurred)
 ROCKS = [
@@ -653,21 +654,21 @@ GSURF = cairo.ImageSurface(cairo.FORMAT_ARGB32, W // 4, H // 4)
 def render(t):
     t = t % T
     arr = np.ndarray((H, W, 4), np.uint8, buffer=SURF.get_data())
-    arr[:, :, :3] = background(t); arr[:, :, 3] = 255; SURF.mark_dirty()
+    arr[:, :, :3] = 0 if SUBJECT_ONLY else background(t); arr[:, :, 3] = 255; SURF.mark_dirty()
     garr = np.ndarray((H // 4, W // 4, 4), np.uint8, buffer=GSURF.get_data()); garr[:] = 0; GSURF.mark_dirty()
     ctx = cairo.Context(SURF); g = cairo.Context(GSURF); g.scale(0.25, 0.25)
     for c_ in (ctx, g): c_.set_line_cap(cairo.LINE_CAP_ROUND); c_.set_line_join(cairo.LINE_JOIN_ROUND)
     camx, camy = cam(t)
     # soft volumetric glow behind the subject
     vg = cairo.RadialGradient(CX, CY, 40, CX, CY, 620)
-    vg.add_color_stop_rgba(0, *rgba(hexrgb('1F6E50'), 0.30 + 0.06 * wave(t, 1, -1.0))); vg.add_color_stop_rgba(1, *rgba(hexrgb('1F6E50'), 0))
+    vg.add_color_stop_rgba(0, *rgba(hexrgb('1F6E50'), (0.16 if SUBJECT_ONLY else 0.30) + 0.05 * wave(t, 1, -1.0))); vg.add_color_stop_rgba(1, *rgba(hexrgb('1F6E50'), 0))
     ctx.set_source(vg); ctx.paint()
     # near stars (twinkle, parallax 0.8)
-    ns = NSTAR
+    ns = NSTAR if not SUBJECT_ONLY else dict(x=[], y=[], s=[], tw=[], ph=[])
     for x, y, sz, tw, ph in zip(ns['x'], ns['y'], ns['s'], ns['tw'], ns['ph']):
         a = 0.35 + 0.5 * (0.5 + 0.5 * math.sin(TAU * tw * t / T + ph))
         ctx.set_source_rgba(0.9, 1.0, 0.94, a); ctx.arc((x + camx * 0.8) % W, (y + camy * 0.8) % H, sz * 0.7, 0, TAU); ctx.fill()
-    for i, (fx, fy) in enumerate(FLARES):
+    for i, (fx, fy) in enumerate([] if SUBJECT_ONLY else FLARES):
         x, y = fx * W + camx * 0.8, fy * H + camy * 0.8
         a = 0.55 + 0.35 * math.sin(TAU * (i % 3 + 1) * t / T + i)
         ctx.set_line_width(1.0)
@@ -678,11 +679,11 @@ def render(t):
         ctx.set_source_rgba(1, 1, 1, a); ctx.arc(x, y, 1.6, 0, TAU); ctx.fill()
         g.set_source_rgba(*rgba(MINT, 0.6 * a)); g.arc(x, y, 7, 0, TAU); g.fill()
     # distant asteroids behind the subject
-    for (fx, fy, sz, dep, sd), poly in zip(ROCKS, ROCK_SHAPES):
+    for (fx, fy, sz, dep, sd), poly in zip([] if SUBJECT_ONLY else ROCKS, ROCK_SHAPES):
         if dep > 1: continue
         ang = sd + 0.25 * wave(t, 1, sd)
         draw_rock(ctx, poly, fx * W + camx * dep, fy * H + camy * dep + 6 * wave(t, 1, sd * 2), ang, 0.9)
-    draw_dust(ctx, t)
+    if not SUBJECT_ONLY: draw_dust(ctx, t)
     draw_chart(ctx, g, t)
 
     # wallet sits behind the coin badge
@@ -707,7 +708,7 @@ def render(t):
     frame = arr[:, :, :3].copy()
     # foreground asteroids with depth-of-field blur
     fg = cairo.ImageSurface(cairo.FORMAT_ARGB32, W // 2, H // 2); fc = cairo.Context(fg); fc.scale(0.5, 0.5)
-    for (fx, fy, sz, dep, sd), poly in zip(ROCKS, ROCK_SHAPES):
+    for (fx, fy, sz, dep, sd), poly in zip([] if SUBJECT_ONLY else ROCKS, ROCK_SHAPES):
         if dep <= 1: continue
         ang = sd + 0.18 * wave(t, 1, sd)
         draw_rock(fc, poly, fx * W + camx * dep, fy * H + camy * dep + 10 * wave(t, 1, sd), ang, 1.0)

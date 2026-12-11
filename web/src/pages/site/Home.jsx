@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useApp } from '../../lib/store.jsx';
 import { get } from '../../lib/api.js';
 import { usePrices } from '../../lib/socket.js';
+import { startSpace } from '../../lib/space.js';
 import { money, pct, price, base, plainPct } from '../../lib/format.js';
 import ProgramPicker from '../../components/ProgramPicker.jsx';
 import { FaqList } from './Faq.jsx';
@@ -60,6 +61,8 @@ export default function Home() {
   const { programs, settings } = useApp();
   const choose = useChooseProgram();
   const [leaders, setLeaders] = useState(null);
+  const heroRef = useRef(null);
+  useEffect(() => (heroRef.current ? startSpace(heroRef.current) : undefined), []);
   useEffect(() => {
     get('/public/leaderboard').then((d) => setLeaders(d.leaders.slice(0, 5))).catch(() => setLeaders([]));
   }, []);
@@ -73,8 +76,10 @@ export default function Home() {
 
   return (
     <>
-      <section className="hero-v">
+      <section className="hero-v" ref={heroRef}>
+        <canvas className="space-stars" aria-hidden="true" />
         <HeroVideo />
+        <canvas className="space-fore" aria-hidden="true" />
         <div className="hero-v-inner">
           <div className="hero-title-wrap">
             <h1 className="hero-title">

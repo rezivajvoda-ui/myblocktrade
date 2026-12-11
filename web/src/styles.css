@@ -153,8 +153,12 @@ table.table { width: 100%; border-collapse: collapse; font-size: 0.88rem; font-v
 /* hero: full-bleed looping video, oversized headline, short corner blurb */
 .nav { transition: background-color .3s, border-color .3s; }
 .nav.nav-over { background: transparent; border-bottom-color: transparent; backdrop-filter: none; }
-.hero-v { position: relative; min-height: 100svh; margin-top: -73px; background: #010705; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; isolation: isolate; }
-.hero-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: -2; }
+.hero-v { position: relative; min-height: 100svh; margin-top: -73px; background: #020504; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; isolation: isolate; }
+.space-stars, .space-fore { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.space-stars { z-index: -3; }
+.space-fore { z-index: -1; }
+.hero-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: -2; mix-blend-mode: screen;
+  transform: translate3d(calc(var(--px, 0) * -10px), calc(var(--py, 0) * -6px), 0) scale(1.02); }
 .hero-v::after { content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;
   background:
     linear-gradient(to bottom, rgba(0,0,0,.45) 0%, rgba(0,0,0,0) 18%),
@@ -170,7 +174,6 @@ table.table { width: 100%; border-collapse: collapse; font-size: 0.88rem; font-v
 .markets > span { display: inline-flex; gap: 8px; color: var(--muted); }
 .markets b { color: var(--ivory); font-weight: 500; }
 .live-dot::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--fern); align-self: center; box-shadow: 0 0 0 3px rgba(124,201,160,.18); }
-@media (prefers-reduced-motion: reduce) { .hero-video { display: none; } .hero-v { background: #010705 url('/media/myblocktrade-hero-poster.jpg') center / cover no-repeat; } }
 @media (max-width: 900px) {
   .hero-v-inner { width: calc(100% - 40px); padding: 130px 0 36px; }
   .hero-blurb { position: static; margin-top: 28px; font-size: .82rem; }
@@ -180,7 +183,7 @@ table.table { width: 100%; border-collapse: collapse; font-size: 0.88rem; font-v
   .nav .wrap { width: calc(100% - 40px); }
 }
 @media (max-width: 700px) {
-  .hero-video { height: 74%; top: 2%; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 14%, #000 68%, transparent 100%); mask-image: linear-gradient(to bottom, transparent 0, #000 14%, #000 68%, transparent 100%); }
+  .hero-video { inset: auto; top: 13%; left: 50%; width: 175vw; height: auto; object-fit: contain; transform: translateX(-50%); }
 }
 
 .section { padding: 120px 0; }
