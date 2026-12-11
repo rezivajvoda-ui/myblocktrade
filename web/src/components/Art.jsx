@@ -1,5 +1,7 @@
 // Illustrations for the home page sections: glass blocks, coins and glow, in the hero's colours.
 import { useEffect, useRef, useState } from 'react';
+import { ShieldCheck } from 'lucide-react';
+import { LogoMark } from './ui.jsx';
 
 let seq = 0;
 export const useUid = () => useState(() => `art${++seq}`)[0];
@@ -301,6 +303,57 @@ export function Podium({ leaders, fmt }) {
           </div>
         );
       })}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- closing banner: the account you could trade
+
+function CoinSvg({ sym, size, className, style }) {
+  const u = useUid();
+  return (
+    <svg viewBox="0 0 100 100" width={size} height={size} className={className} style={style} aria-hidden="true">
+      <Defs u={u} />
+      <Coin u={u} cx={50} cy={50} r={30} sym={sym} />
+    </svg>
+  );
+}
+
+export function CtaArt({ size = 200000, split = 80, lev = 100, fmt }) {
+  const [ref, inView] = useInView();
+  const line = 'M0 62 C24 60 38 50 60 53 S96 40 118 44 S150 30 172 33 S206 18 228 20 S262 10 290 6';
+  return (
+    <div className={`cta-art ${inView ? 'is-in' : ''}`} ref={ref} aria-hidden="true">
+      <div className="cta-card cta-card-back" />
+      <div className="cta-card">
+        <div className="cta-card-top">
+          <LogoMark size={22} />
+          <span>My Block Trade</span>
+          <span className="cta-chip"><ShieldCheck size={13} />Funded</span>
+        </div>
+        <div className="cta-card-bal">
+          <span>Account balance</span>
+          <b>{fmt(size)}</b>
+        </div>
+        <svg viewBox="0 0 290 70" className="cta-spark" preserveAspectRatio="none">
+          <defs>
+            <linearGradient id="ctaSparkFill" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stopColor="#7CC9A0" stopOpacity=".35" />
+              <stop offset="1" stopColor="#7CC9A0" stopOpacity="0" />
+            </linearGradient>
+          </defs>
+          <path d={`${line} L290 70 L0 70Z`} fill="url(#ctaSparkFill)" className="art-fadein" />
+          <path d={line} fill="none" stroke="#A8E6C4" strokeWidth="2.2" vectorEffect="non-scaling-stroke" pathLength="1" className="art-draw" />
+        </svg>
+        <div className="cta-card-foot">
+          <span><b>{split}%</b>profit split</span>
+          <span><b>1:{lev}</b>leverage</span>
+          <span><b>24/7</b>markets</span>
+        </div>
+      </div>
+      <CoinSvg sym="btc" size={96} className="cta-coin c1" />
+      <CoinSvg sym="eth" size={64} className="cta-coin c2" />
+      <CoinSvg sym="usdt" size={52} className="cta-coin c3" />
     </div>
   );
 }

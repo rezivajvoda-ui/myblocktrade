@@ -9,7 +9,7 @@ import ProgramPicker from '../../components/ProgramPicker.jsx';
 import { FaqList } from './Faq.jsx';
 import { LeaderTable } from './Leaderboard.jsx';
 import HowItWorks from './HowItWorks.jsx';
-import { FloorsArt, PayoutArt, AskArt, Podium } from '../../components/Art.jsx';
+import { FloorsArt, PayoutArt, AskArt, Podium, CtaArt } from '../../components/Art.jsx';
 
 function Markets() {
   const prices = usePrices();
@@ -194,8 +194,13 @@ export default function Home() {
 
       <section className="cta-band">
         <div className="wrap">
-          <h2 className="display h2" style={{ maxWidth: '14em' }}>Your next trade could be on a {money(maxSize || 200000, 0)} account.</h2>
-          <a className="btn btn-lg" href="#programs">Choose a challenge</a>
+          <div className="cta-bg" aria-hidden="true"><i className="cta-floor" /><i className="cta-stars" /></div>
+          <div className="cta-copy">
+            <h2 className="display h2">Your next trade could be on a {money(maxSize || 200000, 0)} account.</h2>
+            <p>Pass one challenge and trade our capital on live crypto prices. Keep up to {maxSplit || 80}% of what you make.</p>
+            <a className="btn btn-lg" href="#programs">Choose a challenge</a>
+          </div>
+          <CtaArt size={maxSize || 200000} split={maxSplit || 80} lev={maxLev} fmt={(n) => money(n, 2)} />
         </div>
       </section>
     </>
