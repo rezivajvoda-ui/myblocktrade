@@ -76,26 +76,33 @@ export default function Home() {
 
   return (
     <>
-      <section className="hero-v" ref={heroRef}>
+      <section className="hero-v" ref={heroRef} aria-labelledby="heroTitle">
         <canvas className="space-stars" aria-hidden="true" />
-        <HeroVideo />
         <canvas className="space-fore" aria-hidden="true" />
-        <div className="hero-v-inner">
-          <div className="hero-title-wrap">
-            <h1 className="hero-title">
-              <span className="l1">Prove it.</span>
-              <span className="l2">We fund it.</span>
-            </h1>
-            <p className="hero-blurb">
-              Trade live crypto markets.<br />
-              Get funded up to {sizeShort(maxSize || 200000)}.<br />
-              Keep up to {maxSplit || 80}% of the profit.
-            </p>
-          </div>
-          <div className="hero-foot">
+        <div className="hero-frame" aria-hidden="true"><i /><i /><i /><i /></div>
+        <div className="hero-sig" aria-hidden="true"><span>My Block Trade // Crypto prop firm</span><span>Challenges open</span></div>
+        <div className="hero-center">
+          <div className="hero-stage"><HeroVideo /></div>
+          <p className="hero-word" aria-hidden="true">My Block Trade</p>
+        </div>
+        <div className="hero-low">
+          <div>
             <Markets />
-            <a className="btn btn-primary btn-lg" href="#programs">Start a challenge</a>
-            <span />
+            <h1 className="hero-tag" id="heroTitle">Prove it. We fund it.</h1>
+            <p className="hero-sub">Trade crypto with up to {money(maxSize || 200000, 0)} of our capital.</p>
+            <p className="hero-body">Pass a challenge on live market prices, then trade a funded account and keep up to {maxSplit || 80}% of the profit, paid in USDT.</p>
+          </div>
+          <div className="hero-right">
+            <div className="hero-ctas">
+              <a className="btn btn-primary btn-lg" href="#programs">Start a challenge</a>
+              <a className="btn btn-ghost btn-lg" href="#rules">Read the rules</a>
+            </div>
+            <div className="hero-tick">
+              <span><i className="dot" aria-hidden="true" /><b>Live</b>Challenges open</span>
+              <span><b>{sizeShort(maxSize || 200000)}</b>Max account</span>
+              <span><b>{maxSplit || 80}%</b>Profit split</span>
+              <span><b>1:{maxLev}</b>Leverage</span>
+            </div>
           </div>
         </div>
       </section>
