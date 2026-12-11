@@ -1,15 +1,11 @@
-"""My Block Trade hero loop: candles -> particles -> rotating coin -> earnings dashboard -> back to candles.
-7 s seamless loop, 1920x1080, 30 fps. No text, logos, amounts, percentages or arrows.
+"""My Block Trade hero loop v2 — storyboard: Trade -> Transform -> Track earnings.
+Glass candlestick chart -> candles stream into a 3D Bitcoin coin (orbit ring) -> coin flips, the ₿ becomes a +
+-> a glass wallet forms around it -> the wallet dissolves back into the chart. 7 s seamless loop, 1920x1080, 30 fps.
+No text, logos, amounts, percentages or arrows.
 
-usage:
-  python3 render.py stills 0,1.6,2.9,4.0,5.2,6.2   -> PNG stills in ./stills
-  python3 render.py video master.mkv               -> lossless-ish master for encoding
+usage:  python3 render2.py stills 0,1.6,2.9   |   python3 render2.py video master.mkv
 """
-import math
-import subprocess
-import sys
-import os
-
+import math, os, subprocess, sys
 import cairocffi as cairo
 import cv2
 import numpy as np
@@ -18,725 +14,550 @@ W, H, FPS, T = 1920, 1080, 30, 7.0
 CX, CY = W / 2, H / 2
 TAU = math.tau
 
-# palette (RGB 0..1)
 def hexrgb(h):
-    h = h.lstrip('#')
-    return tuple(int(h[i:i + 2], 16) / 255 for i in (0, 2, 4))
+    h = h.lstrip('#'); return tuple(int(h[i:i + 2], 16) / 255 for i in (0, 2, 4))
 
-BG = hexrgb('0B2F24')
-MINT = hexrgb('9BF0C4')
-MINT_HI = hexrgb('D8FFEA')
-GREEN = hexrgb('3FBF84')
-DEEP = hexrgb('145A41')
-DEEPER = hexrgb('0E4232')
+BG = hexrgb('0B2F24'); MINT = hexrgb('9BF0C4'); MINT_HI = hexrgb('E2FFF0'); GREEN = hexrgb('3FBF84')
+DEEP = hexrgb('145A41'); DEEPER = hexrgb('0D3F2F')
+rng = np.random.default_rng(3)
 
-rng = np.random.default_rng(11)
+def clamp01(x): return np.clip(x, 0.0, 1.0)
+def smooth(x): x = clamp01(x); return x * x * (3 - 2 * x)
+def ease_io(x): x = clamp01(x); return np.where(x < 0.5, 4 * x ** 3, 1 - (-2 * x + 2) ** 3 / 2)
+def ease_out(x): x = clamp01(x); return 1 - (1 - x) ** 3
+def lerp(a, b, m): return a + (b - a) * m
+def wave(t, k=1, ph=0.0): return math.sin(TAU * k * t / T + ph)
+def rgba(c, a): return (c[0], c[1], c[2], max(0.0, min(1.0, float(a))))
+def f(x): return float(x)
 
-
-# ---------------------------------------------------------------- easing
-def clamp01(x):
-    return np.clip(x, 0.0, 1.0)
-
-def smooth(x):
-    x = clamp01(x)
-    return x * x * (3 - 2 * x)
-
-def ease_io(x):
-    x = clamp01(x)
-    return np.where(x < 0.5, 4 * x ** 3, 1 - (-2 * x + 2) ** 3 / 2)
-
-def ease_out(x):
-    x = clamp01(x)
-    return 1 - (1 - x) ** 3
-
-def lerp(a, b, m):
-    return a + (b - a) * m
-
-def wave(t, k=1, ph=0.0):
-    return math.sin(TAU * k * t / T + ph)
+def rrect(ctx, x, y, w, h, r):
+    r = max(0.0, min(r, w / 2, h / 2))
+    ctx.new_sub_path()
+    ctx.arc(x + w - r, y + r, r, -math.pi / 2, 0); ctx.arc(x + w - r, y + h - r, r, 0, math.pi / 2)
+    ctx.arc(x + r, y + h - r, r, math.pi / 2, math.pi); ctx.arc(x + r, y + r, r, math.pi, 1.5 * math.pi)
+    ctx.close_path()
 
 
-# ---------------------------------------------------------------- static background
+# ============================================================ static background (drawn once)
 def make_background():
     yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
-    r = np.sqrt(((xx - CX) / 1.15) ** 2 + (yy - CY) ** 2)
-    g = np.exp(-(r / 560.0) ** 2)  # central lighter-green glow, falls to ~0 well before the edges
-    base = np.array(BG[::-1], np.float32) * 255  # BGR
-    glow_col = np.array(hexrgb('1F6E50')[::-1], np.float32) * 255
-    bg0 = base + (glow_col - base) * (g[..., None] * 0.82)
-    delta = (glow_col - base) * (g[..., None] * 0.18)
-    return np.clip(bg0, 0, 255).astype(np.uint8), np.clip(delta, 0, 255).astype(np.uint8)
+    base = np.array(BG[::-1], np.float32) * 255
+    glow_col = np.array(hexrgb('1E6A4D')[::-1], np.float32) * 255
+    r = np.sqrt(((xx - CX) / 1.2) ** 2 + (yy - CY) ** 2)
+    g = np.exp(-(r / 600.0) ** 2)
+    # soft nebula: a few large faint blobs
+    neb = np.zeros((H, W), np.float32)
+    for (nx, ny, nr, na) in [(0.22, 0.30, 380, 0.35), (0.78, 0.22, 300, 0.25), (0.70, 0.78, 420, 0.22), (0.30, 0.75, 260, 0.18)]:
+        neb += na * np.exp(-(((xx - nx * W) ** 2 + (yy - ny * H) ** 2) / (2 * nr ** 2)))
+    img = base + (glow_col - base) * (g[..., None] * 0.78 + neb[..., None] * 0.35)
+    bg0 = np.clip(img, 0, 255).astype(np.uint8)
+    delta = np.clip((glow_col - base) * (g[..., None] * 0.16), 0, 255).astype(np.uint8)
+    # planets in two corners, drawn with cairo for clean antialiased rims
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, W, H)
+    a = np.ndarray((H, W, 4), np.uint8, buffer=surf.get_data()); a[:, :, :3] = bg0; a[:, :, 3] = 255; surf.mark_dirty()
+    ctx = cairo.Context(surf)
+    gsurf = cairo.ImageSurface(cairo.FORMAT_ARGB32, W // 4, H // 4); gctx = cairo.Context(gsurf); gctx.scale(0.25, 0.25)
+    for (px, py, pr, light_ang) in [(W + 160, H + 640, 980, -2.2), (-260, -330, 600, 0.9)]:
+        body = cairo.RadialGradient(px + pr * 0.35 * math.cos(light_ang), py + pr * 0.35 * math.sin(light_ang), pr * 0.2, px, py, pr)
+        body.add_color_stop_rgba(0, *rgba(hexrgb('0E3A2C'), 1)); body.add_color_stop_rgba(1, *rgba(hexrgb('07221A'), 1))
+        ctx.arc(px, py, pr, 0, TAU); ctx.set_source(body); ctx.fill()
+        # rim light on the side facing the centre
+        for k, (wd, al) in enumerate(((3.0, 0.55), (10, 0.10))):
+            ctx.set_line_width(wd)
+            span = 0.9
+            grad = cairo.LinearGradient(px + pr * math.cos(light_ang - span), py + pr * math.sin(light_ang - span), px + pr * math.cos(light_ang + span), py + pr * math.sin(light_ang + span))
+            grad.add_color_stop_rgba(0, *rgba(MINT, 0)); grad.add_color_stop_rgba(0.5, *rgba(MINT, al)); grad.add_color_stop_rgba(1, *rgba(MINT, 0))
+            ctx.arc(px, py, pr - wd / 2, light_ang - span, light_ang + span); ctx.set_source(grad); ctx.stroke()
+        gctx.set_line_width(14); gctx.set_source_rgba(*rgba(MINT, 0.35)); gctx.arc(px, py, pr, light_ang - 0.5, light_ang + 0.5); gctx.stroke()
+    surf.flush(); gsurf.flush()
+    out = a[:, :, :3].copy()
+    gl = np.ndarray((H // 4, W // 4, 4), np.uint8, buffer=gsurf.get_data())[:, :, :3]
+    gl = cv2.resize(cv2.GaussianBlur(gl, (0, 0), 6), (W, H))
+    return cv2.add(out, gl), delta
 
 BG0, BG_DELTA = make_background()
 
 
-# ---------------------------------------------------------------- candles
-N_CANDLES = 15
-SPACING = 54
-BODY_W = 26
-CHART_LEFT = CX - (N_CANDLES - 1) * SPACING / 2
-
+# ============================================================ chart
+NC, SP, BW = 14, 68, 36
+CHART_L = CX - (NC - 1) * SP / 2
 def make_candles():
     r = np.random.default_rng(23)
-    closes = [0, 2.6, 1.3, 4.6, 3.1, 6.3, 5.0, 3.9, 7.4, 9.9, 8.3, 11.7, 13.8, 12.5, 15.6]
-    rows = []
-    prev = -1.4
+    closes = [0, 3.0, 1.0, 4.6, 2.3, 5.6, 3.6, 6.9, 5.0, 8.8, 6.8, 10.4, 8.6, 12.2]
+    prev, rows = -1.3, []
     for c in closes:
-        o = prev
-        hi = max(o, c) + abs(r.normal(0, 0.9)) + 0.35
-        lo = min(o, c) - abs(r.normal(0, 0.9)) - 0.35
-        rows.append((o, c, hi, lo))
-        prev = c
-    arr = np.array(rows)
-    mn, mx = arr[:, 3].min(), arr[:, 2].max()
-    top, bot = CY - 200, CY + 190
+        o = prev; hi = max(o, c) + abs(r.normal(0, 0.8)) + 0.35; lo = min(o, c) - abs(r.normal(0, 0.8)) - 0.35
+        rows.append((o, c, hi, lo)); prev = c
+    arr = np.array(rows); mn, mx = arr[:, 3].min(), arr[:, 2].max()
+    top, bot = CY - 185, CY + 185
     to_y = lambda v: bot - (v - mn) / (mx - mn) * (bot - top)
-    candles = []
+    out = []
     for j, (o, c, hi, lo) in enumerate(rows):
-        x = CHART_LEFT + j * SPACING
         y1, y2 = sorted((to_y(o), to_y(c)))
-        if y2 - y1 < 12:
-            y2 = y1 + 12
-        candles.append(dict(x=x, top=y1, bot=y2, hi=to_y(hi), lo=to_y(lo), up=c >= o))
-    return candles
-
+        if y2 - y1 < 22: y2 = y1 + 22
+        out.append(dict(x=CHART_L + j * SP, top=y1, bot=y2, hi=to_y(hi), lo=to_y(lo), up=c >= o, mid=(y1 + y2) / 2))
+    return out
 CANDLES = make_candles()
 
+def curve_points():
+    """smooth meandering line through the candle bodies (Catmull-Rom)"""
+    P = [(c['x'], c['mid'] + (8 if j % 2 else -6)) for j, c in enumerate(CANDLES)]
+    P = [(P[0][0] - SP * 0.9, P[0][1] + 30)] + P + [(P[-1][0] + SP * 0.9, P[-1][1] - 24)]
+    out = []
+    for i in range(1, len(P) - 2):
+        p0, p1, p2, p3 = map(np.array, (P[i - 1], P[i], P[i + 1], P[i + 2]))
+        for s in np.linspace(0, 1, 14, endpoint=False):
+            out.append(0.5 * ((2 * p1) + (-p0 + p2) * s + (2 * p0 - 5 * p1 + 4 * p2 - p3) * s * s + (-p0 + 3 * p1 - 3 * p2 + p3) * s ** 3))
+    out.append(np.array(P[-2]))
+    return np.array(out)
+CURVE = curve_points()
+NODE_IDX = [1, 3, 6, 9, 12]
 
-def candle_offset(t):
-    return 0.0, 10.0 * wave(t, 1, 0.3)
+def chart_dx(t):
+    if t < 4.0: return -330 * f(ease_io((t - 1.25) / 1.15))
+    return 0.0
+def chart_dy(t): return 9 * wave(t, 1, 0.4)
+
+def candle_alpha(j, t):
+    jn = j / (NC - 1)
+    if t < 4.0: return 1 - f(smooth((t - (1.30 + 0.55 * (1 - jn))) / 0.35))
+    return f(smooth((t - (6.10 + 0.50 * jn)) / 0.35))
+
+def chart_line_alpha(t):
+    if t < 4.0: return 1 - f(smooth((t - 1.2) / 0.5))
+    return f(smooth((t - 6.35) / 0.55))
+
+def draw_chart(ctx, g, t):
+    dx, dy = chart_dx(t), chart_dy(t)
+    for j, c in enumerate(CANDLES):
+        a = candle_alpha(j, t)
+        if a < 0.003: continue
+        x = c['x'] + dx
+        # rise-in on return
+        rise = 1.0
+        if t > 4.0:
+            rise = f(ease_out((t - (6.10 + 0.50 * j / (NC - 1))) / 0.45))
+        top = c['bot'] - (c['bot'] - c['top']) * rise
+        ctx.set_line_width(1.6); ctx.set_source_rgba(*rgba(MINT, 0.6 * a))
+        ctx.move_to(x, lerp(c['bot'], c['hi'], rise) + dy); ctx.line_to(x, lerp(c['bot'], c['lo'], rise) + dy); ctx.stroke()
+        bx, by, bw, bh = x - BW / 2, top + dy, BW, max(2.0, c['bot'] - top)
+        k = 1.0 if c['up'] else 0.55
+        gr = cairo.LinearGradient(bx, by, bx + bw, by + bh)
+        gr.add_color_stop_rgba(0, *rgba(MINT_HI, 0.62 * a * k)); gr.add_color_stop_rgba(0.5, *rgba(GREEN, 0.30 * a * k)); gr.add_color_stop_rgba(1, *rgba(MINT, 0.48 * a * k))
+        rrect(ctx, bx, by, bw, bh, 5); ctx.set_source(gr); ctx.fill_preserve()
+        ctx.set_line_width(1.5); ctx.set_source_rgba(*rgba(MINT_HI, 0.85 * a)); ctx.stroke()
+        ctx.set_line_width(2); ctx.set_source_rgba(1, 1, 1, 0.28 * a * k); ctx.move_to(bx + 5, by + 6); ctx.line_to(bx + 5, by + bh - 6); ctx.stroke()
+        g.set_source_rgba(*rgba(MINT, (0.55 if c['up'] else 0.3) * a)); rrect(g, bx, by, bw, bh, 5); g.fill()
+    la = chart_line_alpha(t)
+    if la > 0.003:
+        n = len(CURVE)
+        upto = n if t < 4.0 else max(2, int(n * f(ease_io((t - 6.35) / 0.6))))
+        P = CURVE[:upto] + np.array([dx, dy])
+        for c_, w, col, al in ((ctx, 2.4, MINT_HI, 0.9), (g, 6, MINT, 0.8)):
+            c_.set_line_width(w); c_.set_source_rgba(*rgba(col, al * la)); c_.move_to(*P[0])
+            for p in P[1:]: c_.line_to(*p)
+            c_.stroke()
+        for j in NODE_IDX:
+            idx = (j + 1) * 14 - 14
+            if idx >= upto: continue
+            px, py = CURVE[idx] + np.array([dx, dy])
+            ctx.set_source_rgba(*rgba(MINT_HI, la)); ctx.arc(px, py, 5, 0, TAU); ctx.fill()
+            g.set_source_rgba(*rgba(MINT, la)); g.arc(px, py, 12, 0, TAU); g.fill()
+        # travelling pulse along the line
+        if t < 1.3:
+            u = f(ease_io((t - 0.05) / 1.15))
+            idx = int(u * (n - 1)); px, py = CURVE[idx] + np.array([dx, dy])
+            ctx.set_source_rgba(*rgba(MINT_HI, la * math.sin(math.pi * u))); ctx.arc(px, py, 6, 0, TAU); ctx.fill()
+            g.set_source_rgba(*rgba(MINT_HI, la * math.sin(math.pi * u))); g.arc(px, py, 22, 0, TAU); g.fill()
 
 
-# ---------------------------------------------------------------- particle sets
-N = 1500
+# ============================================================ coin
+COIN_R0, COIN_R1 = 212.0, 100.0
+COIN_H = 18.0  # half thickness at full size
 
-def sample_chart():
-    weights = []
-    for c in CANDLES:
-        weights.append((c['bot'] - c['top']) * BODY_W * 0.12 + (c['lo'] - c['hi']) * 0.6 + 6)
-    weights = np.array(weights)
-    counts = np.floor(weights / weights.sum() * N).astype(int)
-    counts[np.argmax(counts)] += N - counts.sum()
-    pts, owner = [], []
-    for j, (c, k) in enumerate(zip(CANDLES, counts)):
+def rot(theta, phi, psi):
+    cy_, sy_ = math.cos(theta), math.sin(theta)
+    Ry = np.array([[cy_, 0, sy_], [0, 1, 0], [-sy_, 0, cy_]])
+    cx_, sx_ = math.cos(phi), math.sin(phi)
+    Rx = np.array([[1, 0, 0], [0, cx_, -sx_], [0, sx_, cx_]])
+    cz, sz = math.cos(psi), math.sin(psi)
+    Rz = np.array([[cz, -sz, 0], [sz, cz, 0], [0, 0, 1]])
+    return Rz @ Rx @ Ry
+
+WALLET_C = (CX + 10, CY + 14)
+BADGE_C = (WALLET_C[0] - 80, WALLET_C[1] + 6)
+
+def coin_state(t):
+    """centre, radius, orientation angles, alpha"""
+    bob = 10 * wave(t, 1, 1.0)
+    home = (CX + 190, CY - 8 + bob)
+    if t < 3.05:
+        theta = lerp(0.95, 0.38, f(ease_out((t - 1.7) / 1.4)))
+    elif t < 3.7:
+        theta = lerp(0.38, math.pi, f(ease_io((t - 3.05) / 0.65)))
+    else:
+        theta = math.pi
+    tilt = 1 - f(ease_io((t - 3.45) / 0.95))
+    phi, psi = -0.32 * tilt, 0.20 * tilt
+    m = f(ease_io((t - 3.70) / 0.80))
+    bx, by = BADGE_C[0], BADGE_C[1] + wallet_bob(t)
+    c = (lerp(home[0], bx, m), lerp(home[1], by, m))
+    R = lerp(COIN_R0, COIN_R1, m)
+    a = f(smooth((t - 1.85) / 0.65))
+    return c, R, theta, phi, psi, a
+
+def wallet_bob(t): return 8 * wave(t, 1, 2.2)
+
+def face_matrix(M, c, z):
+    return cairo.Matrix(xx=M[0, 0], yx=M[1, 0], xy=M[0, 1], yy=M[1, 1], x0=c[0] + M[0, 2] * z, y0=c[1] + M[1, 2] * z)
+
+def btc_path(ctx, R):
+    ctx.select_font_face('Inter', cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+    ctx.set_font_size(R * 1.05)
+    xb, yb, w, h, _, _ = ctx.text_extents('B')
+    ox, oy = -xb - w / 2 + R * 0.02, -yb - h / 2
+    ctx.move_to(ox, oy); ctx.text_path('B')
+    bar_w, ext = R * 0.075, R * 0.13
+    for fx in (0.30, 0.56):
+        bx = ox + xb + w * fx - bar_w / 2
+        rrect(ctx, bx, oy + yb - ext, bar_w, ext + 2, bar_w / 3)
+        rrect(ctx, bx, oy + yb + h - 2, bar_w, ext + 2, bar_w / 3)
+
+def plus_path(ctx, R):
+    L, Tk = R * 0.62, R * 0.15
+    rrect(ctx, -L / 2, -Tk / 2, L, Tk, Tk / 2); rrect(ctx, -Tk / 2, -L / 2, Tk, L, Tk / 2)
+
+def draw_face(ctx, g, M, c, z, R, alpha, kind, glyph_a=1.0):
+    mat = face_matrix(M, c, z)
+    det = mat.xx * mat.yy - mat.xy * mat.yx
+    if abs(det) < 1e-3: return
+    for cc in (ctx,):
+        cc.save(); cc.transform(mat)
+        base = cairo.LinearGradient(-R, -R, R, R)
+        base.add_color_stop_rgba(0, *rgba(hexrgb('8DEBBE'), alpha)); base.add_color_stop_rgba(0.35, *rgba(hexrgb('2F9A6C'), alpha))
+        base.add_color_stop_rgba(0.7, *rgba(hexrgb('17624A'), alpha)); base.add_color_stop_rgba(1, *rgba(hexrgb('4CBB8A'), alpha))
+        cc.arc(0, 0, R, 0, TAU); cc.set_source(base); cc.fill()
+        inner = cairo.RadialGradient(-R * 0.3, -R * 0.35, R * 0.05, 0, 0, R * 0.86)
+        inner.add_color_stop_rgba(0, *rgba(hexrgb('2A8A63'), alpha)); inner.add_color_stop_rgba(1, *rgba(hexrgb('0F4A36'), alpha))
+        cc.arc(0, 0, R * 0.85, 0, TAU); cc.set_source(inner); cc.fill()
+        cc.set_line_width(max(1.0, R * 0.012)); cc.set_source_rgba(*rgba(MINT_HI, 0.9 * alpha)); cc.arc(0, 0, R * 0.995, 0, TAU); cc.stroke()
+        cc.set_source_rgba(*rgba(MINT, 0.55 * alpha)); cc.arc(0, 0, R * 0.85, 0, TAU); cc.stroke()
+        if kind == 'plus':
+            cc.set_source_rgba(*rgba(MINT, 0.45 * alpha * glyph_a)); cc.arc(0, 0, R * 0.62, 0, TAU); cc.stroke()
+        # glyph with embossed shadow
+        if glyph_a > 0.01:
+            cc.save(); cc.translate(R * 0.025, R * 0.03)
+            (btc_path if kind == 'btc' else plus_path)(cc, R); cc.set_source_rgba(0, 0.08, 0.05, 0.45 * alpha * glyph_a); cc.fill(); cc.restore()
+            (btc_path if kind == 'btc' else plus_path)(cc, R)
+            gg = cairo.LinearGradient(-R * 0.5, -R * 0.5, R * 0.5, R * 0.5)
+            gg.add_color_stop_rgba(0, *rgba(MINT_HI, alpha * glyph_a)); gg.add_color_stop_rgba(1, *rgba(hexrgb('7FDDAE'), alpha * glyph_a))
+            cc.set_source(gg); cc.fill()
+        # sheen
+        sh = cairo.LinearGradient(-R, -R * 0.2, R, R * 0.2)
+        sh.add_color_stop_rgba(0, 1, 1, 1, 0); sh.add_color_stop_rgba(0.45, 1, 1, 1, 0.13 * alpha); sh.add_color_stop_rgba(0.6, 1, 1, 1, 0)
+        cc.arc(0, 0, R, 0, TAU); cc.set_source(sh); cc.fill()
+        cc.restore()
+    g.save(); g.transform(mat)
+    g.set_line_width(R * 0.06); g.set_source_rgba(*rgba(MINT, 0.5 * alpha)); g.arc(0, 0, R * 0.97, 0, TAU); g.stroke()
+    if glyph_a > 0.01:
+        (btc_path if kind == 'btc' else plus_path)(g, R); g.set_source_rgba(*rgba(MINT, 0.55 * alpha * glyph_a)); g.fill()
+    g.restore()
+
+ORBIT = rot(0.0, 1.22, -0.30)
+
+def orbit_alpha(t): return f(smooth((t - 2.15) / 0.5)) * (1 - f(smooth((t - 3.45) / 0.35)))
+
+def draw_orbit(ctx, g, c, R, t, front):
+    a = orbit_alpha(t)
+    if a < 0.003: return
+    Ro = R * 1.62
+    angs = np.linspace(0, TAU, 240)
+    P = ORBIT @ np.stack([Ro * np.cos(angs), Ro * np.sin(angs), np.zeros_like(angs)])
+    sel = (P[2] >= 0) if front else (P[2] < 0)
+    for c_, w, al in ((ctx, 1.6, 0.75), (g, 5, 0.6)):
+        c_.set_line_width(w); c_.set_source_rgba(*rgba(MINT, al * a))
+        started = False
+        for i in range(len(angs)):
+            x, y = c[0] + P[0, i], c[1] + P[1, i]
+            if sel[i]:
+                if not started: c_.move_to(x, y); started = True
+                else: c_.line_to(x, y)
+            else:
+                if started: c_.stroke(); started = False
+        if started: c_.stroke()
+    for k, a0 in enumerate((0.4, 0.4 + math.pi * 1.1)):
+        ang = a0 + 1.6 * t
+        p = ORBIT @ np.array([Ro * math.cos(ang), Ro * math.sin(ang), 0])
+        if (p[2] >= 0) != front: continue
+        x, y = c[0] + p[0], c[1] + p[1]
+        ctx.set_source_rgba(*rgba(MINT_HI, a)); ctx.arc(x, y, 6, 0, TAU); ctx.fill()
+        g.set_source_rgba(*rgba(MINT, a)); g.arc(x, y, 16, 0, TAU); g.fill()
+
+def draw_coin(ctx, g, t, alpha_mul=1.0):
+    c, R, theta, phi, psi, a = coin_state(t)
+    a *= alpha_mul
+    if a < 0.003: return
+    M = rot(theta, phi, psi)
+    h = COIN_H * R / COIN_R0
+    nz = M[2, 2]  # z of the front normal: >0 faces the viewer
+    near, far = (h, -h) if nz >= 0 else (-h, h)
+    # halo
+    hg = cairo.RadialGradient(c[0], c[1], R * 0.4, c[0], c[1], R * 2.0)
+    hg.add_color_stop_rgba(0, *rgba(GREEN, 0.20 * a)); hg.add_color_stop_rgba(1, *rgba(GREEN, 0))
+    ctx.set_source(hg); ctx.arc(c[0], c[1], R * 2.0, 0, TAU); ctx.fill()
+    draw_orbit(ctx, g, c, R, t, front=False)
+    # edge: stack of discs from far face to near face
+    steps = 16
+    for i in range(steps + 1):
+        z = lerp(far, near, i / steps)
+        mat = face_matrix(M, c, z)
+        if abs(mat.xx * mat.yy - mat.xy * mat.yx) < 1e-3: continue
+        ctx.save(); ctx.transform(mat); ctx.arc(0, 0, R, 0, TAU); ctx.restore()
+        sh = 0.55 + 0.45 * math.sin(math.pi * i / steps)
+        ctx.set_source_rgba(0.10 + 0.20 * sh, 0.38 + 0.30 * sh, 0.27 + 0.18 * sh, a); ctx.fill()
+    # reeded edge lines on the visible rim
+    ctx.set_line_width(1.0)
+    for k in range(64):
+        ang = k / 64 * TAU
+        p1 = M @ np.array([R * math.cos(ang), R * math.sin(ang), far]); p2 = M @ np.array([R * math.cos(ang), R * math.sin(ang), near])
+        nrm = M @ np.array([math.cos(ang), math.sin(ang), 0])
+        if nrm[2] <= 0.05: continue
+        ctx.set_source_rgba(*rgba(MINT_HI, 0.18 * a * nrm[2])); ctx.move_to(c[0] + p1[0], c[1] + p1[1]); ctx.line_to(c[0] + p2[0], c[1] + p2[1]); ctx.stroke()
+    kind = 'btc' if nz >= 0 else 'plus'
+    draw_face(ctx, g, M, c, near, R, a, kind)
+    draw_orbit(ctx, g, c, R, t, front=True)
+
+
+# ============================================================ wallet
+WB_W, WB_H, WB_R = 640.0, 420.0, 56.0
+
+def wallet_alpha(t):
+    return f(smooth((t - 3.80) / 0.55)) * (1 - f(smooth((t - 5.70) / 0.45)))
+
+def draw_wallet(ctx, g, t):
+    a = wallet_alpha(t)
+    if a < 0.003: return 0.0
+    grow = f(ease_out((t - 3.80) / 0.75))
+    s = lerp(0.82, 1.0, grow) * (1 + 0.05 * f(smooth((t - 5.70) / 0.45)))
+    wx, wy = WALLET_C[0], WALLET_C[1] + wallet_bob(t)
+    for c_ in (ctx, g):
+        c_.save(); c_.translate(BADGE_C[0], BADGE_C[1] + wallet_bob(t)); c_.scale(s, s); c_.translate(-BADGE_C[0], -(BADGE_C[1] + wallet_bob(t)))
+    x0, y0 = wx - WB_W / 2, wy - WB_H / 2
+    d = (26, -22)  # depth offset of the back panel
+    # back panel
+    rrect(ctx, x0 + d[0], y0 + d[1], WB_W, WB_H, WB_R)
+    ctx.set_source_rgba(*rgba(MINT, 0.06 * a)); ctx.fill_preserve(); ctx.set_line_width(1.4); ctx.set_source_rgba(*rgba(MINT, 0.40 * a)); ctx.stroke()
+    # thickness: faint stacked outlines between back and front
+    for k in range(1, 6):
+        fk = k / 6
+        rrect(ctx, x0 + d[0] * (1 - fk), y0 + d[1] * (1 - fk), WB_W, WB_H, WB_R)
+        ctx.set_source_rgba(*rgba(MINT, 0.06 * a)); ctx.set_line_width(1.0); ctx.stroke()
+    # front body (glass)
+    rrect(ctx, x0, y0, WB_W, WB_H, WB_R)
+    bg_ = cairo.LinearGradient(x0, y0, x0 + WB_W, y0 + WB_H)
+    bg_.add_color_stop_rgba(0, *rgba(MINT, 0.26 * a)); bg_.add_color_stop_rgba(0.5, *rgba(GREEN, 0.10 * a)); bg_.add_color_stop_rgba(1, *rgba(MINT, 0.18 * a))
+    ctx.set_source(bg_); ctx.fill_preserve()
+    eg = cairo.LinearGradient(x0, y0, x0 + WB_W, y0 + WB_H)
+    eg.add_color_stop_rgba(0, *rgba(MINT_HI, 0.98 * a)); eg.add_color_stop_rgba(0.45, *rgba(MINT, 0.45 * a)); eg.add_color_stop_rgba(1, *rgba(MINT_HI, 0.75 * a))
+    ctx.set_source(eg); ctx.set_line_width(2.6); ctx.stroke()
+    rrect(ctx, x0 + 9, y0 + 9, WB_W - 18, WB_H - 18, WB_R - 9); ctx.set_source_rgba(*rgba(MINT_HI, 0.16 * a)); ctx.set_line_width(1.2); ctx.stroke()
+    # depth edges joining front and back panels
+    ctx.set_source_rgba(*rgba(MINT, 0.32 * a)); ctx.set_line_width(1.4)
+    for (px, py) in ((x0 + WB_W - WB_R * 0.3, y0 + WB_R * 0.3 - 2), (x0 + WB_W, y0 + WB_H - WB_R)):
+        ctx.move_to(px, py); ctx.line_to(px + d[0], py + d[1]); ctx.stroke()
+    # glass sheen + sweep
+    ctx.save(); rrect(ctx, x0, y0, WB_W, WB_H, WB_R); ctx.clip()
+    sh = cairo.LinearGradient(x0, y0, x0 + WB_W * 0.7, y0 + WB_H)
+    sh.add_color_stop_rgba(0, 1, 1, 1, 0.10 * a); sh.add_color_stop_rgba(0.35, 1, 1, 1, 0.0); ctx.set_source(sh); ctx.paint()
+    sw = f(clamp01((t - 4.65) / 0.8))
+    if 0 < sw < 1:
+        sx = x0 - 200 + sw * (WB_W + 400)
+        sg = cairo.LinearGradient(sx - 110, y0, sx + 110, y0 + 60)
+        sg.add_color_stop_rgba(0, 1, 1, 1, 0); sg.add_color_stop_rgba(0.5, 1, 1, 1, 0.12 * a); sg.add_color_stop_rgba(1, 1, 1, 1, 0)
+        ctx.set_source(sg); ctx.paint()
+    ctx.restore()
+    # strap + clasp
+    sx0, sy0 = x0 + WB_W - 150, wy - 76
+    rrect(ctx, sx0, sy0, 214, 152, 50)
+    sg = cairo.LinearGradient(sx0, sy0, sx0 + 214, sy0 + 152)
+    sg.add_color_stop_rgba(0, *rgba(MINT, 0.32 * a)); sg.add_color_stop_rgba(1, *rgba(GREEN, 0.14 * a))
+    ctx.set_source(sg); ctx.fill_preserve(); ctx.set_source_rgba(*rgba(MINT_HI, 0.85 * a)); ctx.set_line_width(2.0); ctx.stroke()
+    bx, by = sx0 + 160, wy
+    bgc = cairo.RadialGradient(bx - 8, by - 9, 2, bx, by, 26)
+    bgc.add_color_stop_rgba(0, *rgba(MINT_HI, a)); bgc.add_color_stop_rgba(1, *rgba(hexrgb('2F9A6C'), a))
+    ctx.arc(bx, by, 25, 0, TAU); ctx.set_source(bgc); ctx.fill_preserve(); ctx.set_source_rgba(*rgba(MINT_HI, 0.9 * a)); ctx.set_line_width(1.5); ctx.stroke()
+    # glow of the outlines
+    g.set_line_width(5); g.set_source_rgba(*rgba(MINT, 0.33 * a)); rrect(g, x0, y0, WB_W, WB_H, WB_R); g.stroke()
+    rrect(g, sx0, sy0, 214, 152, 50); g.stroke(); g.arc(bx, by, 25, 0, TAU); g.fill()
+    for c_ in (ctx, g): c_.restore()
+    return a
+
+
+# ============================================================ particles
+N1 = 1500
+def sample_candles(n):
+    wts = np.array([(c['bot'] - c['top']) * BW * 0.1 + (c['lo'] - c['hi']) * 0.5 + 8 for c in CANDLES])
+    cnt = np.floor(wts / wts.sum() * n).astype(int); cnt[np.argmax(cnt)] += n - cnt.sum()
+    pts, own = [], []
+    for j, (c, k) in enumerate(zip(CANDLES, cnt)):
         for _ in range(k):
-            roll = rng.random()
-            if roll < 0.18:  # wick
-                x = c['x'] + rng.normal(0, 0.4)
-                y = rng.uniform(c['hi'], c['lo'])
-            elif roll < 0.62:  # body outline
-                per = 2 * (BODY_W + (c['bot'] - c['top']))
-                s = rng.uniform(0, per)
-                bw, bh = BODY_W, c['bot'] - c['top']
-                if s < bw: x, y = c['x'] - bw / 2 + s, c['top']
-                elif s < bw + bh: x, y = c['x'] + bw / 2, c['top'] + s - bw
-                elif s < 2 * bw + bh: x, y = c['x'] + bw / 2 - (s - bw - bh), c['bot']
-                else: x, y = c['x'] - bw / 2, c['bot'] - (s - 2 * bw - bh)
-            else:  # body fill
-                x = rng.uniform(c['x'] - BODY_W / 2, c['x'] + BODY_W / 2)
-                y = rng.uniform(c['top'], c['bot'])
-            pts.append((x, y))
-            owner.append(j)
-    return np.array(pts), np.array(owner)
+            r_ = rng.random()
+            if r_ < 0.2: x, y = c['x'] + rng.normal(0, 0.5), rng.uniform(c['hi'], c['lo'])
+            else: x, y = rng.uniform(c['x'] - BW / 2, c['x'] + BW / 2), rng.uniform(c['top'], c['bot'])
+            pts.append((x, y)); own.append(j)
+    return np.array(pts), np.array(own)
 
+P1, OWN1 = sample_candles(N1)
+JN1 = OWN1 / (NC - 1)
+S1 = 1.30 + 0.55 * (1 - JN1) + rng.uniform(0, 0.28, N1)
+D1 = rng.uniform(0.55, 0.85, N1)
+ANG1 = rng.uniform(0, TAU, N1); RAD1 = np.sqrt(rng.uniform(0.0, 1.0, N1))
+ARCH1 = rng.uniform(40, 190, N1) * rng.choice([-1, 1], N1, p=[0.3, 0.7])
+SZ1 = rng.uniform(1.0, 2.5, N1); BR1 = rng.uniform(0.55, 1.0, N1)
 
-COIN_R = 205.0
-COIN_TH = 30.0
+def stream_into_coin(t):
+    dx_dep = np.array([chart_dx(s) for s in S1])
+    dy_dep = np.array([chart_dy(s) for s in S1])
+    A = P1 + np.stack([dx_dep, dy_dep], 1)
+    c, R, theta, phi, psi, _ = coin_state(min(t, 3.6))
+    M = rot(theta, phi, psi)
+    tgt = (M[:2, :2] @ np.stack([RAD1 * R * 0.95 * np.cos(ANG1), RAD1 * R * 0.95 * np.sin(ANG1)])).T + np.array(c)
+    u = f(1) * ease_io((t - S1) / D1)
+    Cp = (A + tgt) / 2 + np.stack([np.zeros(N1), -ARCH1], 1)
+    uu = u[:, None]
+    pos = (1 - uu) ** 2 * A + 2 * (1 - uu) * uu * Cp + uu ** 2 * tgt
+    alpha = smooth((t - (S1 - 0.05)) / 0.15) * (1 - smooth((t - (S1 + D1 - 0.08)) / 0.14))
+    return pos, alpha * BR1, (u > 0) & (u < 1)
 
-def cube_segments(s):
-    # isometric cube: hexagon outline + inner "Y"
-    ang = [-90, -30, 30, 90, 150, 210]
-    P = [(s * math.cos(math.radians(a)), s * math.sin(math.radians(a))) for a in ang]
-    segs = [(P[i], P[(i + 1) % 6]) for i in range(6)]
-    segs += [((0, 0), P[5]), ((0, 0), P[1]), ((0, 0), P[3])]
-    return segs
-
-CUBE = cube_segments(0.40 * COIN_R)
-
-def sample_coin():
+# wallet -> chart
+N2 = 1300
+def sample_wallet(n):
     pts = []
-    for _ in range(N):
-        roll = rng.random()
-        if roll < 0.38:  # outer rim ring on the front face
-            r = rng.uniform(0.88, 1.0) * COIN_R; a = rng.uniform(0, TAU)
-            pts.append((r * math.cos(a), r * math.sin(a), COIN_TH / 2))
-        elif roll < 0.50:  # reeded edge
-            a = rng.uniform(0, TAU)
-            pts.append((COIN_R * math.cos(a), COIN_R * math.sin(a), rng.uniform(-COIN_TH / 2, COIN_TH / 2)))
-        elif roll < 0.66:  # inner ring
-            r = rng.normal(0.72, 0.008) * COIN_R; a = rng.uniform(0, TAU)
-            pts.append((r * math.cos(a), r * math.sin(a), COIN_TH / 2))
-        else:  # cube motif
-            (x1, y1), (x2, y2) = CUBE[rng.integers(len(CUBE))]
-            u = rng.random()
-            pts.append((x1 + (x2 - x1) * u + rng.normal(0, 0.8), y1 + (y2 - y1) * u + rng.normal(0, 0.8), COIN_TH / 2))
+    x0, y0 = WALLET_C[0] - WB_W / 2, WALLET_C[1] - WB_H / 2
+    for _ in range(n):
+        r_ = rng.random()
+        if r_ < 0.55:
+            s = rng.uniform(0, 2 * (WB_W + WB_H))
+            if s < WB_W: pts.append((x0 + s, y0))
+            elif s < WB_W + WB_H: pts.append((x0 + WB_W, y0 + s - WB_W))
+            elif s < 2 * WB_W + WB_H: pts.append((x0 + WB_W - (s - WB_W - WB_H), y0 + WB_H))
+            else: pts.append((x0, y0 + WB_H - (s - 2 * WB_W - WB_H)))
+        elif r_ < 0.8:
+            a_ = rng.uniform(0, TAU); rr = rng.uniform(0.6, 1.0) * COIN_R1; pts.append((BADGE_C[0] + rr * math.cos(a_), BADGE_C[1] + rr * math.sin(a_)))
+        else:
+            pts.append((rng.uniform(x0 + 30, x0 + WB_W - 30), rng.uniform(y0 + 30, y0 + WB_H - 30)))
     return np.array(pts)
 
+P2T, OWN2 = sample_candles(N2)
+order = np.argsort(P2T[:, 0] + rng.normal(0, 6, N2)); P2T, OWN2 = P2T[order], OWN2[order]
+P2S = sample_wallet(N2); P2S = P2S[np.argsort(P2S[:, 0] + rng.normal(0, 40, N2))]
+JN2 = OWN2 / (NC - 1)
+S2 = 5.62 + 0.40 * JN2 + rng.uniform(0, 0.12, N2)
+D2 = rng.uniform(0.55, 0.70, N2)
+SW2 = rng.normal(0, 80, N2)
+SZ2 = rng.uniform(1.0, 2.4, N2); BR2 = rng.uniform(0.55, 1.0, N2)
 
-CARD_W, CARD_H, CARD_R = 700.0, 430.0, 30.0
-
-def card_box(cx=CX, cy=CY):
-    return cx - CARD_W / 2, cy - CARD_H / 2, cx + CARD_W / 2, cy + CARD_H / 2
-
-def area_curve(x0, y0, x1, y1, n=200):
-    """smooth gently rising balance curve inside the chart region (no arrowhead)"""
-    xs = np.linspace(0, 1, n)
-    base = 0.18 + 0.55 * (xs ** 1.25)
-    wob = 0.07 * np.sin(xs * 9.0 + 0.6) + 0.04 * np.sin(xs * 17.0 + 1.3)
-    v = np.clip(base + wob * (0.6 + 0.4 * xs), 0.05, 0.92)
-    X = x0 + xs * (x1 - x0)
-    Y = y1 - v * (y1 - y0)
-    return X, Y
-
-def card_layout():
-    x0, y0, x1, y1 = card_box()
-    ax0, ay0, ax1, ay1 = x0 + 34, y0 + 170, x1 - 34, y1 - 34
-    return dict(x0=x0, y0=y0, x1=x1, y1=y1, area=(ax0, ay0, ax1, ay1))
-
-LAYOUT = card_layout()
-AREA_X, AREA_Y = area_curve(*LAYOUT['area'])
-
-def rrect_perimeter_points(x0, y0, x1, y1, r, k):
-    out = []
-    w, h = x1 - x0, y1 - y0
-    straight = 2 * (w - 2 * r) + 2 * (h - 2 * r)
-    arc = TAU * r
-    total = straight + arc
-    for s in rng.uniform(0, total, k):
-        if s < w - 2 * r: out.append((x0 + r + s, y0)); continue
-        s -= w - 2 * r
-        if s < arc / 4: a = -math.pi / 2 + s / r; out.append((x1 - r + r * math.cos(a), y0 + r + r * math.sin(a))); continue
-        s -= arc / 4
-        if s < h - 2 * r: out.append((x1, y0 + r + s)); continue
-        s -= h - 2 * r
-        if s < arc / 4: a = s / r; out.append((x1 - r + r * math.cos(a), y1 - r + r * math.sin(a))); continue
-        s -= arc / 4
-        if s < w - 2 * r: out.append((x1 - r - s, y1)); continue
-        s -= w - 2 * r
-        if s < arc / 4: a = math.pi / 2 + s / r; out.append((x0 + r + r * math.cos(a), y1 - r + r * math.sin(a))); continue
-        s -= arc / 4
-        if s < h - 2 * r: out.append((x0, y1 - r - s)); continue
-        s -= h - 2 * r
-        a = math.pi + s / r; out.append((x0 + r + r * math.cos(a), y0 + r + r * math.sin(a)))
-    return out
-
-def header_shapes():
-    L = LAYOUT
-    x0, y0 = L['x0'], L['y0']
-    return [
-        ('circle', x0 + 52, y0 + 56, 18),
-        ('pill', x0 + 84, y0 + 44, 130, 9, 0.55),
-        ('pill', x0 + 84, y0 + 62, 82, 7, 0.28),
-        ('pill', x0 + 34, y0 + 106, 250, 26, 0.85),   # the "balance" placeholder
-        ('pill', x0 + 300, y0 + 112, 64, 14, 0.40),
-        ('toggle', L['x1'] - 34 - 96, y0 + 40, 96, 30),
-    ]
-
-def sample_dashboard():
-    L = LAYOUT
-    pts = []
-    k_per = int(N * 0.26)
-    pts += rrect_perimeter_points(L['x0'], L['y0'], L['x1'], L['y1'], CARD_R, k_per)
-    k_curve = int(N * 0.30)
-    idx = rng.integers(0, len(AREA_X), k_curve)
-    pts += [(AREA_X[i] + rng.normal(0, 0.7), AREA_Y[i] + rng.normal(0, 0.7)) for i in idx]
-    k_fill = int(N * 0.26)
-    ax0, ay0, ax1, ay1 = L['area']
-    while k_fill > 0:
-        i = rng.integers(0, len(AREA_X))
-        y = rng.uniform(AREA_Y[i], ay1)
-        if rng.random() < 1 - (y - AREA_Y[i]) / (ay1 - AREA_Y[i] + 1e-6) * 0.8:
-            pts.append((AREA_X[i], y)); k_fill -= 1
-    shapes = header_shapes()
-    while len(pts) < N:
-        s = shapes[rng.integers(0, len(shapes))]
-        if s[0] == 'circle':
-            a = rng.uniform(0, TAU); pts.append((s[1] + s[3] * math.cos(a), s[2] + s[3] * math.sin(a)))
-        else:
-            pts.append((rng.uniform(s[1], s[1] + s[3]), rng.uniform(s[2], s[2] + s[4])))
-    return np.array(pts[:N])
-
-
-CHART_PTS, OWNER = sample_chart()
-order_chart = np.argsort(CHART_PTS[:, 0] + rng.normal(0, 3, N))
-CHART_PTS, OWNER = CHART_PTS[order_chart], OWNER[order_chart]
-COIN_PTS = sample_coin()
-COIN_PTS = COIN_PTS[np.argsort(COIN_PTS[:, 0] + rng.normal(0, 45, N))]
-DASH_PTS = sample_dashboard()
-DASH_PTS = DASH_PTS[np.argsort(DASH_PTS[:, 0] + rng.normal(0, 25, N))]
-JN = OWNER / (N_CANDLES - 1)  # 0..1 left to right
-
-# per-particle timing and look
-A_START = 1.15 + 0.35 * JN + rng.uniform(0, 0.10, N)
-A_DUR = rng.uniform(0.80, 1.00, N)
-B_START = 5.55 + 0.35 * JN + rng.uniform(0, 0.08, N)
-B_DUR = rng.uniform(0.70, 0.85, N)
-SWIRL_A = rng.normal(0, 110, N)
-SWIRL_B = rng.normal(0, 70, N)
-P_SIZE = rng.uniform(1.0, 2.4, N)
-P_BRIGHT = rng.uniform(0.55, 1.0, N)
-
-
-# ---------------------------------------------------------------- coin motion
-def coin_theta(t):
-    if t < 1.5:
-        return -2.5 * math.pi
-    if t < 3.55:
-        u = float(clamp01((t - 1.5) / 2.05))
-        return -2.5 * math.pi * (1 - (1 - math.cos(math.pi * u)) / 2)
-    return 0.0
-
-def coin_center(t):
-    return CX + 6 * wave(t, 1, 1.2), CY + 8 * wave(t, 1, 0.3)
-
-def project_coin(P, t):
-    th = coin_theta(t)
-    cx, cy = coin_center(t)
-    c, s = math.cos(th), math.sin(th)
-    x = P[:, 0] * c + P[:, 2] * s
-    y = P[:, 1]
-    return np.stack([cx + x, cy + y], 1)
-
-
-# ---------------------------------------------------------------- particle positions
-def bezier(A, B, swirl, u):
-    d = B - A
-    L = np.linalg.norm(d, axis=1, keepdims=True) + 1e-6
+def stream_back_to_chart(t):
+    A = P2S + np.array([0, 0])
+    B = P2T + np.array([0, chart_dy(t)])
+    d = B - A; L = np.linalg.norm(d, axis=1, keepdims=True) + 1e-6
     perp = np.concatenate([-d[:, 1:2], d[:, 0:1]], 1) / L
-    C = (A + B) / 2 + perp * swirl[:, None] + np.array([0, -40])
-    u = u[:, None]
-    return (1 - u) ** 2 * A + 2 * (1 - u) * u * C + u ** 2 * B
+    Cp = (A + B) / 2 + perp * SW2[:, None] + np.array([0, -50])
+    u = ease_io((t - S2) / D2); uu = u[:, None]
+    pos = (1 - uu) ** 2 * A + 2 * (1 - uu) * uu * Cp + uu ** 2 * B
+    alpha = smooth((t - (S2 - 0.04)) / 0.12) * (1 - smooth((t - (S2 + D2 - 0.05)) / 0.12))
+    return pos, alpha * BR2, (u > 0) & (u < 1)
 
-def particles(t):
-    """returns (positions Nx2, alpha N) for the morph particles at time t"""
-    cdx, cdy = candle_offset(t)
-    chart = CHART_PTS + np.array([cdx, cdy])
-    if t < 4.0:
-        coin = project_coin(COIN_PTS, t)
-        u = ease_io((t - A_START) / A_DUR)
-        pos = bezier(chart, coin, SWIRL_A, u)
-        a_in = smooth((t - (A_START - 0.05)) / 0.17)
-        a_out = 1 - smooth((t - 2.50) / 0.30)
-        alpha = a_in * a_out
-        moving = (u > 0) & (u < 1)
-    else:
-        u = ease_io((t - B_START) / B_DUR)
-        pos = bezier(DASH_PTS, chart, SWIRL_B, u)
-        a_in = smooth((t - (B_START - 0.05)) / 0.15)
-        a_out = 1 - smooth((t - (B_START + B_DUR - 0.05)) / 0.17)
-        alpha = a_in * a_out
-        moving = (u > 0) & (u < 1)
-    return pos, alpha, moving
+# incoming stream into the wallet while it is on screen
+N3 = 260
+PH3 = rng.uniform(0, 1, N3); LANE3 = rng.normal(0, 1, N3); SZ3 = rng.uniform(0.8, 2.0, N3)
+def stream_into_wallet(t):
+    env = f(smooth((t - 4.25) / 0.35)) * (1 - f(smooth((t - 5.45) / 0.30)))
+    if env <= 0: return None
+    p = (PH3 + (t - 4.0) * 0.55) % 1.0
+    sx, sy = CX - 1000, CY + 60
+    ex, ey = BADGE_C[0], BADGE_C[1] + wallet_bob(t)
+    cx_, cy_ = (sx + ex) / 2, CY - 140
+    x = (1 - p) ** 2 * sx + 2 * (1 - p) * p * cx_ + p ** 2 * ex
+    y = (1 - p) ** 2 * sy + 2 * (1 - p) * p * cy_ + p ** 2 * ey + LANE3 * 26 * (1 - p)
+    a = env * np.sin(np.pi * p) ** 0.7 * (1 - smooth((p - 0.82) / 0.18))
+    return np.stack([x, y], 1), a, p
 
 
-# ---------------------------------------------------------------- atmosphere
-DUST_N = 170
-DUST = dict(
-    x=rng.uniform(0, W, DUST_N), y=rng.uniform(0, H, DUST_N),
-    rad=rng.uniform(8, 46, DUST_N), ph=rng.uniform(0, TAU, DUST_N),
-    k=rng.choice([1, -1], DUST_N), tw=rng.choice([1, 2, 3], DUST_N), tph=rng.uniform(0, TAU, DUST_N),
-    depth=rng.uniform(0, 1, DUST_N),
-)
-BOKEH_N = 7
-BOKEH = dict(
-    x=rng.uniform(W * 0.1, W * 0.9, BOKEH_N), y=rng.uniform(H * 0.1, H * 0.9, BOKEH_N),
-    r=rng.uniform(70, 230, BOKEH_N), orb=rng.uniform(30, 90, BOKEH_N), ph=rng.uniform(0, TAU, BOKEH_N),
-    a=rng.uniform(0.018, 0.035, BOKEH_N),
-)
-
-
-# ---------------------------------------------------------------- drawing helpers
-def rrect(ctx, x, y, w, h, r):
-    r = max(0.0, min(r, w / 2, h / 2))
-    ctx.new_sub_path()
-    ctx.arc(x + w - r, y + r, r, -math.pi / 2, 0)
-    ctx.arc(x + w - r, y + h - r, r, 0, math.pi / 2)
-    ctx.arc(x + r, y + h - r, r, math.pi / 2, math.pi)
-    ctx.arc(x + r, y + r, r, math.pi, 1.5 * math.pi)
-    ctx.close_path()
-
-def rgba(c, a):
-    return (c[0], c[1], c[2], a)
-
-
-def draw_candles(ctx, gctx, t):
-    dx, dy = candle_offset(t)
-    for j, c in enumerate(CANDLES):
-        jn = j / (N_CANDLES - 1)
-        if t < 4.0:
-            a = 1 - float(smooth((t - (1.15 + 0.35 * jn)) / 0.25))
-        else:
-            a = float(smooth((t - (6.30 + 0.35 * jn)) / 0.30))
-        if a <= 0.002:
-            continue
-        x = c['x'] + dx
-        # wick
-        ctx.set_line_width(1.6)
-        ctx.set_source_rgba(*rgba(MINT, 0.55 * a))
-        ctx.move_to(x, c['hi'] + dy); ctx.line_to(x, c['lo'] + dy); ctx.stroke()
-        bx, by, bw, bh = x - BODY_W / 2, c['top'] + dy, BODY_W, c['bot'] - c['top']
-        if c['up']:
-            g = cairo.LinearGradient(0, by, 0, by + bh)
-            g.add_color_stop_rgba(0, *rgba(MINT_HI, 0.95 * a))
-            g.add_color_stop_rgba(1, *rgba(GREEN, 0.85 * a))
-            rrect(ctx, bx, by, bw, bh, 3); ctx.set_source(g); ctx.fill()
-            for gc, s in ((gctx, 1.0),):
-                gc.set_source_rgba(*rgba(MINT, 0.55 * a * s)); rrect(gc, bx, by, bw, bh, 3); gc.fill()
-        else:
-            rrect(ctx, bx + 0.75, by + 0.75, bw - 1.5, bh - 1.5, 3)
-            ctx.set_source_rgba(*rgba(DEEPER, 0.65 * a)); ctx.fill_preserve()
-            ctx.set_source_rgba(*rgba(MINT, 0.75 * a)); ctx.set_line_width(1.5); ctx.stroke()
-            gctx.set_source_rgba(*rgba(MINT, 0.22 * a)); rrect(gctx, bx, by, bw, bh, 3); gctx.fill()
-    # faint guides under the chart
-    ga = 1 - float(smooth((t - 1.2) / 0.5)) if t < 4.0 else float(smooth((t - 6.2) / 0.6))
-    if ga > 0.002:
-        for k, yy in enumerate((CY - 120, CY, CY + 120)):
-            ctx.set_source_rgba(*rgba(MINT, 0.045 * ga))
-            ctx.set_line_width(1)
-            ctx.set_dash([2, 7])
-            ctx.move_to(CHART_LEFT - 70 + dx, yy + dy); ctx.line_to(CHART_LEFT + (N_CANDLES - 1) * SPACING + 70 + dx, yy + dy); ctx.stroke()
-        ctx.set_dash([])
-
-
-def draw_coin(ctx, gctx, t, alpha, detail):
-    th = coin_theta(t)
-    cx, cy = coin_center(t)
-    c, s = math.cos(th), math.sin(th)
-    sx = abs(c)
-    R = COIN_R
-    front_off = (COIN_TH / 2) * s * (1 if c >= 0 else -1)
-
-    # halo behind the coin
-    hg = cairo.RadialGradient(cx, cy, R * 0.3, cx, cy, R * 1.9)
-    hg.add_color_stop_rgba(0, *rgba(GREEN, 0.22 * alpha))
-    hg.add_color_stop_rgba(1, *rgba(GREEN, 0.0))
-    ctx.set_source(hg); ctx.arc(cx, cy, R * 1.9, 0, TAU); ctx.fill()
-
-    # edge (extruded stack of ellipses from back face to front face)
-    steps = 14
-    for i in range(steps + 1):
-        f = i / steps
-        ox = cx + lerp(-front_off, front_off, f)
-        shade = 0.55 + 0.45 * math.sin(f * math.pi)
-        ctx.save(); ctx.translate(ox, cy); ctx.scale(max(sx, 0.003), 1)
-        ctx.arc(0, 0, R, 0, TAU); ctx.restore()
-        col = (0.10 + 0.12 * shade, 0.36 + 0.22 * shade, 0.25 + 0.14 * shade)
-        ctx.set_source_rgba(*col, alpha); ctx.fill()
-    # reeding highlights on the visible edge
-    if sx < 0.995 and detail > 0:
-        ctx.set_line_width(1.2)
-        for k in range(48):
-            a = k / 48 * TAU
-            yy = cy + R * math.sin(a)
-            xe = R * math.cos(a)
-            if xe * (1 if s * (1 if c >= 0 else -1) > 0 else -1) < 0:
-                continue
-            x1 = cx + xe * sx - front_off; x2 = cx + xe * sx + front_off
-            ctx.set_source_rgba(*rgba(MINT, 0.10 * alpha * detail))
-            ctx.move_to(x1, yy); ctx.line_to(x2, yy); ctx.stroke()
-
-    # front face
-    fx = cx + front_off
-    ctx.save(); ctx.translate(fx, cy); ctx.scale(max(sx, 0.003) * (1 if c >= 0 else -1), 1)
-    fg = cairo.LinearGradient(-R, -R, R, R)
-    fg.add_color_stop_rgba(0, *rgba(hexrgb('6FD8A4'), alpha))
-    fg.add_color_stop_rgba(0.35, *rgba(hexrgb('2F9A6C'), alpha))
-    fg.add_color_stop_rgba(0.7, *rgba(hexrgb('1A6A4B'), alpha))
-    fg.add_color_stop_rgba(1, *rgba(hexrgb('3FAE7E'), alpha))
-    ctx.arc(0, 0, R, 0, TAU); ctx.set_source(fg); ctx.fill()
-    # recessed inner field
-    ig = cairo.LinearGradient(-R, -R, R, R)
-    ig.add_color_stop_rgba(0, *rgba(hexrgb('17604A'), alpha))
-    ig.add_color_stop_rgba(1, *rgba(hexrgb('0C3B2C'), alpha))
-    ctx.arc(0, 0, R * 0.84, 0, TAU); ctx.set_source(ig); ctx.fill()
-    if detail > 0:
-        # rim
-        rg = cairo.LinearGradient(-R, -R, R, R)
-        rg.add_color_stop_rgba(0, *rgba(MINT_HI, 0.95 * alpha * detail))
-        rg.add_color_stop_rgba(0.5, *rgba(GREEN, 0.8 * alpha * detail))
-        rg.add_color_stop_rgba(1, *rgba(MINT, 0.9 * alpha * detail))
-        ctx.set_line_width(R * 0.075); ctx.arc(0, 0, R * 0.94, 0, TAU); ctx.set_source(rg); ctx.stroke()
-        ctx.set_line_width(1.6); ctx.set_source_rgba(*rgba(MINT, 0.55 * alpha * detail)); ctx.arc(0, 0, R * 0.72, 0, TAU); ctx.stroke()
-        # cube motif
-        ctx.set_line_width(3.0); ctx.set_line_join(cairo.LINE_JOIN_ROUND); ctx.set_line_cap(cairo.LINE_CAP_ROUND)
-        ctx.set_source_rgba(*rgba(MINT_HI, 0.9 * alpha * detail))
-        for (x1, y1), (x2, y2) in CUBE:
-            ctx.move_to(x1, y1); ctx.line_to(x2, y2)
-        ctx.stroke()
-        # moving specular sheen
-        shx = R * 1.4 * math.sin(th * 1.0 + 0.6)
-        sg = cairo.LinearGradient(shx - R * 0.5, -R, shx + R * 0.5, R)
-        sg.add_color_stop_rgba(0, 1, 1, 1, 0)
-        sg.add_color_stop_rgba(0.5, 1, 1, 1, 0.10 * alpha * detail)
-        sg.add_color_stop_rgba(1, 1, 1, 1, 0)
-        ctx.arc(0, 0, R, 0, TAU); ctx.set_source(sg); ctx.fill()
-    ctx.restore()
-    # glow for rim + motif
-    if detail > 0:
-        gctx.save(); gctx.translate(fx, cy); gctx.scale(max(sx, 0.003), 1)
-        gctx.set_source_rgba(*rgba(MINT, 0.55 * alpha * detail)); gctx.set_line_width(R * 0.10); gctx.arc(0, 0, R * 0.94, 0, TAU); gctx.stroke()
-        gctx.set_line_width(5)
-        for (x1, y1), (x2, y2) in CUBE:
-            gctx.move_to(x1, y1); gctx.line_to(x2, y2)
-        gctx.stroke(); gctx.restore()
-
-
-def draw_coin_motif(ctx, gctx, cx, cy, a, scale=1.0):
-    R = COIN_R
-    ctx.save(); ctx.translate(cx, cy); ctx.scale(scale, scale)
-    ctx.set_line_width(1.6); ctx.set_source_rgba(*rgba(MINT, 0.55 * a)); ctx.arc(0, 0, R * 0.72, 0, TAU); ctx.stroke()
-    ctx.set_line_width(3.0); ctx.set_line_join(cairo.LINE_JOIN_ROUND)
-    ctx.set_source_rgba(*rgba(MINT_HI, 0.9 * a))
-    for (x1, y1), (x2, y2) in CUBE:
-        ctx.move_to(x1, y1); ctx.line_to(x2, y2)
-    ctx.stroke(); ctx.restore()
-    gctx.save(); gctx.translate(cx, cy); gctx.scale(scale, scale)
-    gctx.set_source_rgba(*rgba(MINT, 0.55 * a)); gctx.set_line_width(5)
-    for (x1, y1), (x2, y2) in CUBE:
-        gctx.move_to(x1, y1); gctx.line_to(x2, y2)
-    gctx.stroke(); gctx.restore()
-
-
-def draw_card(ctx, gctx, t, m, content, cx, cy):
-    """m: 0 = coin-sized circle, 1 = full card. content: 0..1 reveal of dashboard contents"""
-    w = lerp(2 * COIN_R, CARD_W, m); h = lerp(2 * COIN_R, CARD_H, m); r = lerp(COIN_R, CARD_R, m)
-    x, y = cx - w / 2, cy - h / 2
-    R = COIN_R
-    fa = lerp(1.0, 0.0, m)
-    if fa > 0:
-        hg = cairo.RadialGradient(cx, cy, R * 0.3, cx, cy, R * 1.9)
-        hg.add_color_stop_rgba(0, *rgba(GREEN, 0.22 * fa)); hg.add_color_stop_rgba(1, *rgba(GREEN, 0.0))
-        ctx.set_source(hg); ctx.arc(cx, cy, R * 1.9, 0, TAU); ctx.fill()
-    # coin-to-glass fill
-    rrect(ctx, x, y, w, h, r)
-    fg = cairo.LinearGradient(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
-    fg.add_color_stop_rgba(0, *rgba(hexrgb('6FD8A4'), fa))
-    fg.add_color_stop_rgba(0.35, *rgba(hexrgb('2F9A6C'), fa))
-    fg.add_color_stop_rgba(0.7, *rgba(hexrgb('1A6A4B'), fa))
-    fg.add_color_stop_rgba(1, *rgba(hexrgb('3FAE7E'), fa))
-    ctx.set_source(fg); ctx.fill_preserve()
-    ctx.new_path()
-    if fa > 0:
-        iw, ih = w - 2 * R * 0.16 * (1 - m), h - 2 * R * 0.16 * (1 - m)
-        rrect(ctx, cx - iw / 2, cy - ih / 2, iw, ih, max(0, r - R * 0.16 * (1 - m)))
-        ig = cairo.LinearGradient(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
-        ig.add_color_stop_rgba(0, *rgba(hexrgb('17604A'), fa)); ig.add_color_stop_rgba(1, *rgba(hexrgb('0C3B2C'), fa))
-        ctx.set_source(ig); ctx.fill()
-    rrect(ctx, x, y, w, h, r)
-    gl = cairo.LinearGradient(x, y, x + w, y + h)
-    gl.add_color_stop_rgba(0, *rgba(MINT, 0.13 * m))
-    gl.add_color_stop_rgba(0.6, *rgba(MINT, 0.05 * m))
-    gl.add_color_stop_rgba(1, *rgba(MINT, 0.03 * m))
-    ctx.set_source(gl); ctx.fill_preserve()
-    ctx.new_path()
-    # border (the coin rim becomes the card edge)
-    bw = lerp(COIN_R * 0.075, 1.6, m)
-    ins = lerp(COIN_R * 0.06, 0.0, m)
-    rrect(ctx, x + ins, y + ins, w - 2 * ins, h - 2 * ins, r - ins)
-    ctx.set_line_width(bw); ctx.set_source_rgba(*rgba(MINT, lerp(0.9, 0.42, m))); ctx.stroke()
-    gctx.set_line_width(bw + 3); gctx.set_source_rgba(*rgba(MINT, lerp(0.55, 0.18, m))); rrect(gctx, x + ins, y + ins, w - 2 * ins, h - 2 * ins, r - ins); gctx.stroke()
-    # top inner highlight
-    if m > 0.5:
-        hl = cairo.LinearGradient(x, y, x + w, y)
-        hl.add_color_stop_rgba(0, 1, 1, 1, 0)
-        hl.add_color_stop_rgba(0.5, 1, 1, 1, 0.18 * (m - 0.5) * 2)
-        hl.add_color_stop_rgba(1, 1, 1, 1, 0)
-        ctx.set_source(hl); ctx.set_line_width(1); ctx.move_to(x + r, y + 1); ctx.line_to(x + w - r, y + 1); ctx.stroke()
-    if content <= 0:
-        return
-    ox, oy = cx - CX, cy - CY  # card drift
-    L = LAYOUT
-    # header
-    for i, s in enumerate(header_shapes()):
-        a = float(smooth((content - 0.05 * i) / 0.4))
-        if a <= 0: continue
-        slide = (1 - a) * 14
-        if s[0] == 'circle':
-            ctx.set_source_rgba(*rgba(MINT, 0.7 * a)); ctx.set_line_width(2)
-            ctx.arc(s[1] + ox, s[2] + oy + slide, s[3], 0, TAU); ctx.stroke()
-            ctx.set_source_rgba(*rgba(MINT, 0.25 * a)); ctx.arc(s[1] + ox, s[2] + oy + slide, s[3] * 0.45, 0, TAU); ctx.fill()
-        elif s[0] == 'pill':
-            rrect(ctx, s[1] + ox, s[2] + oy + slide, s[3], s[4], s[4] / 2)
-            ctx.set_source_rgba(*rgba(MINT_HI if s[5] > 0.8 else MINT, s[5] * a)); ctx.fill()
-            if s[5] > 0.8:
-                gctx.set_source_rgba(*rgba(MINT, 0.45 * a)); rrect(gctx, s[1] + ox, s[2] + oy + slide, s[3], s[4], s[4] / 2); gctx.fill()
-        else:
-            rrect(ctx, s[1] + ox, s[2] + oy + slide, s[3], s[4], s[4] / 2)
-            ctx.set_source_rgba(*rgba(MINT, 0.5 * a)); ctx.set_line_width(1.4); ctx.stroke()
-            ctx.set_source_rgba(*rgba(MINT, 0.85 * a)); ctx.arc(s[1] + ox + s[3] - s[4] / 2, s[2] + oy + slide + s[4] / 2, s[4] / 2 - 5, 0, TAU); ctx.fill()
-    # grid
-    ax0, ay0, ax1, ay1 = [v + o for v, o in zip(L['area'], (ox, oy, ox, oy))]
-    ga = float(smooth((content - 0.2) / 0.4))
-    ctx.set_dash([2, 8]); ctx.set_line_width(1)
-    for k in range(4):
-        yy = ay0 + (ay1 - ay0) * k / 3
-        ctx.set_source_rgba(*rgba(MINT, 0.07 * ga)); ctx.move_to(ax0, yy); ctx.line_to(ax1, yy); ctx.stroke()
-    ctx.set_dash([])
-    # balance area: line draws in, then the fill rises in
-    draw_u = float(ease_io((content - 0.15) / 0.65))
-    if draw_u > 0:
-        n = max(2, int(len(AREA_X) * draw_u))
-        X, Y = AREA_X[:n] + ox, AREA_Y[:n] + oy
-        fill_a = float(smooth((content - 0.45) / 0.5))
-        if fill_a > 0:
-            ctx.move_to(X[0], ay1)
-            for xx, yy in zip(X, Y): ctx.line_to(xx, yy)
-            ctx.line_to(X[-1], ay1); ctx.close_path()
-            fgd = cairo.LinearGradient(0, ay0, 0, ay1)
-            fgd.add_color_stop_rgba(0, *rgba(GREEN, 0.42 * fill_a))
-            fgd.add_color_stop_rgba(1, *rgba(GREEN, 0.0))
-            ctx.set_source(fgd); ctx.fill()
-            # glow of the fill
-            gctx.move_to(X[0], ay1)
-            for xx, yy in zip(X, Y): gctx.line_to(xx, yy)
-            gctx.line_to(X[-1], ay1); gctx.close_path()
-            g2 = cairo.LinearGradient(0, ay0, 0, ay1)
-            g2.add_color_stop_rgba(0, *rgba(GREEN, 0.30 * fill_a)); g2.add_color_stop_rgba(1, *rgba(GREEN, 0))
-            gctx.set_source(g2); gctx.fill()
-        for c_ in (ctx, gctx):
-            c_.move_to(X[0], Y[0])
-            for xx, yy in zip(X[1:], Y[1:]): c_.line_to(xx, yy)
-        ctx.set_source_rgba(*rgba(MINT_HI, 0.95)); ctx.set_line_width(2.6); ctx.set_line_join(cairo.LINE_JOIN_ROUND); ctx.stroke()
-        gctx.set_source_rgba(*rgba(MINT, 0.9)); gctx.set_line_width(6); gctx.stroke()
-        # light sweep across the balance area
-        sw = float(clamp01((t - 4.85) / 0.75))
-        if 0 < sw < 1:
-            sx_ = ax0 - 160 + sw * (ax1 - ax0 + 320)
-            sg = cairo.LinearGradient(sx_ - 90, 0, sx_ + 90, 0)
-            sg.add_color_stop_rgba(0, 1, 1, 1, 0); sg.add_color_stop_rgba(0.5, 1, 1, 1, 0.09); sg.add_color_stop_rgba(1, 1, 1, 1, 0)
-            ctx.move_to(X[0], ay1)
-            for xx, yy in zip(X, Y): ctx.line_to(xx, yy)
-            ctx.line_to(X[-1], ay1); ctx.close_path(); ctx.set_source(sg); ctx.fill()
-        # end dot
-        if draw_u >= 1:
-            pulse = 0.5 + 0.5 * math.sin((t - 4.8) * 5.0)
-            ex, ey = X[-1], Y[-1]
-            ctx.set_source_rgba(*rgba(MINT, 0.18 + 0.12 * pulse)); ctx.arc(ex, ey, 12 + 6 * pulse, 0, TAU); ctx.fill()
-            ctx.set_source_rgba(*rgba(MINT_HI, 1)); ctx.arc(ex, ey, 5.5, 0, TAU); ctx.fill()
-            gctx.set_source_rgba(*rgba(MINT, 0.9)); gctx.arc(ex, ey, 10, 0, TAU); gctx.fill()
-
-
-def draw_atmosphere(ctx, t):
-    d = DUST
-    ang = TAU * t / T * d['k'] + d['ph']
-    xs = d['x'] + d['rad'] * np.cos(ang)
-    ys = d['y'] + d['rad'] * 0.6 * np.sin(ang)
+# ============================================================ dust
+DN = 160
+DUST = dict(x=rng.uniform(0, W, DN), y=rng.uniform(0, H, DN), rad=rng.uniform(8, 40, DN), ph=rng.uniform(0, TAU, DN),
+            k=rng.choice([1, -1], DN), tw=rng.choice([1, 2, 3], DN), tph=rng.uniform(0, TAU, DN), z=rng.uniform(0, 1, DN))
+def draw_dust(ctx, t):
+    d = DUST; ang = TAU * t / T * d['k'] + d['ph']
+    xs = d['x'] + d['rad'] * np.cos(ang); ys = d['y'] + d['rad'] * 0.6 * np.sin(ang)
     tw = 0.55 + 0.45 * np.sin(TAU * d['tw'] * t / T + d['tph'])
-    for x, y, z, w_ in zip(xs, ys, d['depth'], tw):
-        r = 0.6 + 1.6 * z
-        a = (0.10 + 0.32 * z) * w_
-        ctx.set_source_rgba(*rgba(MINT, a)); ctx.arc(x, y, r, 0, TAU); ctx.fill()
+    for x, y, z, w_ in zip(xs, ys, d['z'], tw):
+        ctx.set_source_rgba(*rgba(MINT, (0.08 + 0.30 * z) * w_)); ctx.arc(x, y, 0.6 + 1.5 * z, 0, TAU); ctx.fill()
 
 
-def bokeh_layer(t):
-    q = np.zeros((H // 4, W // 4, 3), np.uint8)
-    b = BOKEH
-    for i in range(BOKEH_N):
-        a = TAU * t / T + b['ph'][i]
-        x = (b['x'][i] + b['orb'][i] * math.cos(a)) / 4
-        y = (b['y'][i] + b['orb'][i] * 0.7 * math.sin(a)) / 4
-        val = b['a'][i] * (0.75 + 0.25 * math.sin(TAU * t / T * 2 + b['ph'][i]))
-        col = tuple(int(255 * val * c) for c in MINT[::-1])
-        cv2.circle(q, (int(x), int(y)), int(b['r'][i] / 4), col, -1, cv2.LINE_AA)
-    q = cv2.GaussianBlur(q, (0, 0), 12)
-    return cv2.resize(q, (W, H), interpolation=cv2.INTER_LINEAR)
+def draw_particles(ctx, g, pos, prev, alpha, moving, size):
+    vis = alpha > 0.01
+    for (x, y), (px, py), a, s, mv in zip(pos[vis], prev[vis], alpha[vis], size[vis], moving[vis]):
+        jump = abs(x - px) + abs(y - py)
+        if mv and 2.0 < jump < 90:
+            ctx.set_line_width(s * 1.3); ctx.set_source_rgba(*rgba(MINT_HI, a * 0.9)); ctx.move_to(px, py); ctx.line_to(x, y); ctx.stroke()
+        else:
+            ctx.set_source_rgba(*rgba(MINT_HI, a)); ctx.arc(x, y, s, 0, TAU); ctx.fill()
+        g.set_source_rgba(*rgba(MINT, a * 0.55)); g.arc(x, y, s * 2.4, 0, TAU); g.fill()
 
 
-# ---------------------------------------------------------------- frame
+# ============================================================ frame
 SURF = cairo.ImageSurface(cairo.FORMAT_ARGB32, W, H)
 GSURF = cairo.ImageSurface(cairo.FORMAT_ARGB32, W // 4, H // 4)
 
 def render(t):
     t = t % T
     arr = np.ndarray((H, W, 4), np.uint8, buffer=SURF.get_data())
-    breath = 0.5 + 0.5 * wave(t, 1, -1.0)
-    bg = cv2.addWeighted(BG0, 1.0, BG_DELTA, breath, 0)
-    bg = cv2.add(bg, bokeh_layer(t))
-    arr[:, :, :3] = bg
-    arr[:, :, 3] = 255
-    SURF.mark_dirty()
-    ctx = cairo.Context(SURF)
-    garr = np.ndarray((H // 4, W // 4, 4), np.uint8, buffer=GSURF.get_data())
-    garr[:] = 0
-    GSURF.mark_dirty()
-    gctx = cairo.Context(GSURF)
-    gctx.scale(0.25, 0.25)
-    gctx.set_line_cap(cairo.LINE_CAP_ROUND)
-    ctx.set_line_cap(cairo.LINE_CAP_ROUND)
+    arr[:, :, :3] = cv2.addWeighted(BG0, 1.0, BG_DELTA, 0.5 + 0.5 * wave(t, 1, -1.0), 0); arr[:, :, 3] = 255; SURF.mark_dirty()
+    garr = np.ndarray((H // 4, W // 4, 4), np.uint8, buffer=GSURF.get_data()); garr[:] = 0; GSURF.mark_dirty()
+    ctx = cairo.Context(SURF); g = cairo.Context(GSURF); g.scale(0.25, 0.25)
+    for c_ in (ctx, g): c_.set_line_cap(cairo.LINE_CAP_ROUND); c_.set_line_join(cairo.LINE_JOIN_ROUND)
 
-    draw_atmosphere(ctx, t)
+    draw_dust(ctx, t)
+    draw_chart(ctx, g, t)
 
-    # chart
-    draw_candles(ctx, gctx, t)
+    # wallet sits behind the coin badge
+    if 3.7 < t < 6.3:
+        draw_wallet(ctx, g, t)
+    if 1.7 < t < 6.3:
+        mul = 1.0 if t < 5.6 else 1 - f(smooth((t - 5.70) / 0.45))
+        draw_coin(ctx, g, t, mul)
 
-    # coin -> card
-    cx, cy = coin_center(t)
-    if 2.0 < t < 3.55:
-        a = float(smooth((t - 2.15) / 0.45))
-        draw_coin(ctx, gctx, t, a, 1.0)
-    elif 3.55 <= t < 6.2:
-        m = float(ease_io((t - 3.55) / 0.80))
-        detail = 1 - float(smooth((t - 3.50) / 0.30))
-        content = float(clamp01((t - 4.10) / 0.80))
-        # wipe the card away left to right as its particles leave
-        wipe = float(clamp01((t - 5.55) / 0.55))
-        if wipe < 1:
-            if wipe > 0:
-                ctx.push_group(); gctx.push_group()
-            draw_card(ctx, gctx, t, m, content, cx, cy)
-            if detail > 0.01:
-                draw_coin_motif(ctx, gctx, cx, cy, detail, 1.0 + 0.25 * (1 - detail))
-            if wipe > 0:
-                X = CX - CARD_W / 2 - 80 + wipe * (CARD_W + 160)
-                for c_ in (ctx, gctx):
-                    pat = c_.pop_group()
-                    mask = cairo.LinearGradient(X - 70, 0, X + 70, 0)
-                    mask.add_color_stop_rgba(0, 0, 0, 0, 0)
-                    mask.add_color_stop_rgba(1, 0, 0, 0, 1)
-                    c_.set_source(pat); c_.mask(mask)
-
-    # morph particles
-    pos, alpha, moving = particles(t)
-    pos_prev, _, _ = particles(t - 1 / 45)
-    vis = alpha > 0.01
-    for (x, y), (px, py), a, s, b, mv in zip(pos[vis], pos_prev[vis], alpha[vis], P_SIZE[vis], P_BRIGHT[vis], moving[vis]):
-        col = MINT_HI if b > 0.85 else MINT
-        if mv and (abs(x - px) + abs(y - py)) > 2:
-            ctx.set_line_width(s * 1.4); ctx.set_source_rgba(*rgba(col, a * b * 0.9))
-            ctx.move_to(px, py); ctx.line_to(x, y); ctx.stroke()
-        else:
-            ctx.set_source_rgba(*rgba(col, a * b)); ctx.arc(x, y, s, 0, TAU); ctx.fill()
-        gctx.set_source_rgba(*rgba(MINT, a * b * 0.6)); gctx.arc(x, y, s * 2.2, 0, TAU); gctx.fill()
+    if 1.2 < t < 3.4:
+        pos, a, mv = stream_into_coin(t); prev, _, _ = stream_into_coin(t - 1 / 50)
+        draw_particles(ctx, g, pos, prev, a, mv, SZ1)
+    s3 = stream_into_wallet(t)
+    if s3 is not None:
+        pos, a, p = s3; sp = stream_into_wallet(t - 1 / 50); prev = sp[0] if sp is not None else pos
+        draw_particles(ctx, g, pos, prev, a, np.ones(N3, bool), SZ3)
+    if t > 5.5:
+        pos, a, mv = stream_back_to_chart(t); prev, _, _ = stream_back_to_chart(t - 1 / 50)
+        draw_particles(ctx, g, pos, prev, a, mv, SZ2)
 
     SURF.flush(); GSURF.flush()
     frame = arr[:, :, :3].copy()
-    g = garr[:, :, :3]
-    g1 = cv2.GaussianBlur(g, (0, 0), 2.5)
-    g2 = cv2.GaussianBlur(g, (0, 0), 9)
-    glow = cv2.addWeighted(g1, 0.9, g2, 1.1, 0)
-    glow = cv2.resize(glow, (W, H), interpolation=cv2.INTER_LINEAR)
-    frame = cv2.add(frame, glow)
-    return frame
+    gl = garr[:, :, :3]
+    glow = cv2.addWeighted(cv2.GaussianBlur(gl, (0, 0), 2.5), 0.9, cv2.GaussianBlur(gl, (0, 0), 9), 1.1, 0)
+    return cv2.add(frame, cv2.resize(glow, (W, H), interpolation=cv2.INTER_LINEAR))
 
 
 if __name__ == '__main__':
-    mode = sys.argv[1]
-    if mode == 'stills':
-        os.makedirs('stills', exist_ok=True)
+    if sys.argv[1] == 'stills':
+        os.makedirs('stills2', exist_ok=True)
         for ts in sys.argv[2].split(','):
-            cv2.imwrite(f'stills/t{float(ts):.2f}.png', render(float(ts)))
+            cv2.imwrite(f'stills2/t{float(ts):.2f}.png', render(float(ts)))
         print('stills done')
-    elif mode == 'video':
-        out = sys.argv[2]
-        tmp = out + '.part.mkv'
+    else:
+        out = sys.argv[2]; tmp = out + '.part.mkv'
         p = subprocess.Popen(['ffmpeg', '-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'bgr24', '-s', f'{W}x{H}', '-r', str(FPS), '-i', '-',
                               '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '10', '-pix_fmt', 'yuv444p', tmp], stdin=subprocess.PIPE)
-        n = int(round(T * FPS))
-        for i in range(n):
+        for i in range(int(round(T * FPS))):
             p.stdin.write(render(i / FPS).tobytes())
-            if i % 30 == 0:
-                print('frame', i, flush=True)
         p.stdin.close()
-        if p.wait() == 0:
-            os.replace(tmp, out)
-            print('video done')
+        if p.wait() == 0: os.replace(tmp, out); print('video done')
