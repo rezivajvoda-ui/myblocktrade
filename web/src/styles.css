@@ -845,3 +845,7 @@ table.table { width: 100%; border-collapse: collapse; font-size: 0.88rem; font-v
   .range button { padding: 7px 11px; }
 }
 @media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } }
+
+.linkbox { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.linkbox .input { font-size: .82rem; }
+.linkbox p { grid-column: 1 / -1; }

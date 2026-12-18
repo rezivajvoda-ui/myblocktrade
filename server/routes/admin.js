@@ -3,7 +3,10 @@ import { many, one, q, getSettings, saveSettings } from '../db.js';
 import { requireAdmin, publicUser } from '../auth.js';
 import { engine } from '../engine/engine.js';
 import { markOrderPaid, grantAccount } from '../services.js';
-import { bad, notFound } from '../util.js';
+import crypto from 'node:crypto';
+import bcrypt from 'bcryptjs';
+import { bad, notFound, isEmail, randomCode } from '../util.js';
+import { createUserToken, linkFor } from '../tokens.js';
 import { DEFAULT_SETTINGS } from '../defaults.js';
 
 const r = Router();
@@ -360,6 +363,34 @@ r.patch('/users/:id', async (req, res) => {
   const u = await one('UPDATE users SET role=COALESCE($2, role), status=COALESCE($3, status) WHERE id=$1 RETURNING *', [req.params.id, role || null, status || null]);
   if (!u) throw notFound();
   res.json({ user: publicUser(u) });
+});
+
+// add an admin by email: an existing account is promoted; a new one gets a one-time link to choose a password
+r.post('/admins', async (req, res) => {
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  const name = String(req.body?.name || '').trim().slice(0, 80);
+  if (!isEmail(email)) throw bad('Enter a valid email address');
+  let u = await one('SELECT * FROM users WHERE email=$1', [email]);
+  if (u) {
+    if (u.status !== 'active') throw bad('This account is suspended. Reactivate it first.');
+    if (u.role !== 'admin') u = await one(`UPDATE users SET role='admin' WHERE id=$1 RETURNING *`, [u.id]);
+    return res.json({ user: publicUser(u), existing: true });
+  }
+  const hash = await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 10); // nobody knows this password; the link sets the real one
+  u = await one(
+    `INSERT INTO users (email, password_hash, name, role, referral_code) VALUES ($1,$2,$3,'admin',$4) RETURNING *`,
+    [email, hash, name || email.split('@')[0], randomCode(8)],
+  );
+  const token = await createUserToken(u.id, 'setup', 24 * 7, req.user.id);
+  res.json({ user: publicUser(u), existing: false, link: linkFor(req, token), expires: '7 days' });
+});
+
+// a one-time link that lets someone choose a new password (for anyone who forgot theirs)
+r.post('/users/:id/password-link', async (req, res) => {
+  const u = await one('SELECT * FROM users WHERE id=$1', [req.params.id]);
+  if (!u) throw notFound();
+  const token = await createUserToken(u.id, 'reset', 48, req.user.id);
+  res.json({ link: linkFor(req, token), expires: '48 hours' });
 });
 
 // ---------- coupons ----------

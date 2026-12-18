@@ -413,6 +413,57 @@ export function AdminPrograms() {
 }
 
 // ---------------- users ----------------
+// shows a one-time link with a copy button
+function LinkBox({ link, note }) {
+  const { toast } = useApp();
+  return (
+    <div className="linkbox">
+      <input className="input" readOnly value={link} onFocus={(e) => e.target.select()} aria-label="One-time link" />
+      <button type="button" className="btn btn-primary btn-sm" onClick={() => navigator.clipboard.writeText(link).then(() => toast('Link copied', 'ok'), () => toast('Select the link and copy it', 'bad'))}>Copy link</button>
+      {note && <p className="faint" style={{ margin: '10px 0 0', fontSize: '.84rem' }}>{note}</p>}
+    </div>
+  );
+}
+
+function AddAdminModal({ onClose, onDone }) {
+  const [form, setForm] = useState({ email: '', name: '' });
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [out, setOut] = useState(null);
+  async function submit(e) {
+    e.preventDefault();
+    setErr(''); setBusy(true);
+    try { const r = await post('/admin/admins', form); setOut(r); onDone(); } catch (e2) { setErr(e2.message); } finally { setBusy(false); }
+  }
+  return (
+    <Modal title="Add an admin" onClose={onClose}>
+      {!out ? (
+        <form onSubmit={submit}>
+          <p className="muted" style={{ marginTop: 0 }}>Admins can open the managers’ dashboard and change everything in it.</p>
+          <Field label="Email"><input className="input" type="email" required autoFocus value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></Field>
+          <Field label="Name" hint="Only used if this email doesn’t have an account yet"><input className="input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
+          {err && <p className="error-text" role="alert">{err}</p>}
+          <div className="row" style={{ justifyContent: 'flex-end' }}>
+            <button type="button" className="btn btn-quiet" onClick={onClose}>Cancel</button>
+            <button className="btn btn-primary" disabled={busy}>{busy ? 'Adding…' : 'Add admin'}</button>
+          </div>
+        </form>
+      ) : out.existing ? (
+        <>
+          <p><b>{out.user.email}</b> is now an admin. They log in with their own password and open myblocktrade.com/dashboard.</p>
+          <div className="row" style={{ justifyContent: 'flex-end' }}><button className="btn btn-primary" onClick={onClose}>Done</button></div>
+        </>
+      ) : (
+        <>
+          <p>An admin account for <b>{out.user.email}</b> is ready. Send them this link so they can choose their own password and get in.</p>
+          <LinkBox link={out.link} note={`It works once and expires in ${out.expires}. Send it privately, for example by WhatsApp. Anyone with the link can set the password.`} />
+          <div className="row" style={{ justifyContent: 'flex-end', marginTop: 16 }}><button className="btn btn-primary" onClick={onClose}>Done</button></div>
+        </>
+      )}
+    </Modal>
+  );
+}
+
 export function AdminUsers() {
   const { toast, user: me } = useApp();
   const [search, setSearch] = useState('');
@@ -422,9 +473,27 @@ export function AdminUsers() {
   async function update(u, body) {
     try { await patch(`/admin/users/${u.id}`, body); toast('User updated', 'ok'); load(); } catch (e) { toast(e.message, 'bad'); }
   }
+  const [adding, setAdding] = useState(false);
+  const [reset, setReset] = useState(null);
+  async function passwordLink(u) {
+    try { const r = await post(`/admin/users/${u.id}/password-link`); setReset({ user: u, ...r }); } catch (e) { toast(e.message, 'bad'); }
+  }
   return (
     <>
-      <div className="page-title"><div><h1>Users</h1></div><input className="input" style={{ maxWidth: 280 }} placeholder="Search name or email" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
+      <div className="page-title"><div><h1>Users</h1></div>
+        <div className="row">
+          <input className="input" style={{ maxWidth: 280 }} placeholder="Search name or email" aria-label="Search users" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <button type="button" className="btn btn-primary" onClick={() => setAdding(true)}>Add an admin</button>
+        </div>
+      </div>
+      {adding && <AddAdminModal onClose={() => setAdding(false)} onDone={load} />}
+      {reset && (
+        <Modal title="Password link" onClose={() => setReset(null)}>
+          <p>Send this link to <b>{reset.user.email}</b>. It lets them choose a new password.</p>
+          <LinkBox link={reset.link} note={`It works once and expires in ${reset.expires}. Making a new link cancels this one.`} />
+          <div className="row" style={{ justifyContent: 'flex-end', marginTop: 16 }}><button className="btn btn-primary" onClick={() => setReset(null)}>Done</button></div>
+        </Modal>
+      )}
       <div className="panel">
         {!d ? <Loading /> : (
           <div style={{ overflowX: 'auto' }}>
@@ -444,6 +513,7 @@ export function AdminUsers() {
                     {u.id !== me.id && <>
                       <button className="btn btn-quiet btn-sm" onClick={() => update(u, { role: u.role === 'admin' ? 'trader' : 'admin' })}>{u.role === 'admin' ? 'Remove admin' : 'Make admin'}</button>
                       <button className="btn btn-quiet btn-sm" onClick={() => update(u, { status: u.status === 'banned' ? 'active' : 'banned' })}>{u.status === 'banned' ? 'Reactivate' : 'Suspend'}</button>
+                      <button className="btn btn-quiet btn-sm" onClick={() => passwordLink(u)}>Password link</button>
                     </>}
                   </td>
                 </tr>

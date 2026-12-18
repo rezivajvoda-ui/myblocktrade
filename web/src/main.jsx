@@ -10,7 +10,7 @@ import Home from './pages/site/Home.jsx';
 import Leaderboard from './pages/site/Leaderboard.jsx';
 import FaqPage from './pages/site/Faq.jsx';
 import Legal, { Affiliates } from './pages/site/Legal.jsx';
-import { Login, Register } from './pages/site/Auth.jsx';
+import { Login, Register, SetPassword } from './pages/site/Auth.jsx';
 import AppLayout, { RequireUser } from './pages/app/AppLayout.jsx';
 import Accounts from './pages/app/Accounts.jsx';
 import AccountDetail from './pages/app/AccountDetail.jsx';
@@ -66,6 +66,7 @@ function App() {
           <Route path="legal/:doc" element={<Legal />} />
           <Route path="login" element={<Login />} />
           <Route path="register" element={<Register />} />
+          <Route path="set-password" element={<SetPassword />} />
         </Route>
         <Route path="app/trade/:id?" element={<RequireUser>{S(<Terminal />)}</RequireUser>} />
         <Route path="app" element={<RequireUser><AppLayout /></RequireUser>}>

@@ -182,3 +182,16 @@ CREATE TABLE IF NOT EXISTS payment_events (
   verified    BOOLEAN NOT NULL,
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- one-time links: admin invites (choose your password) and password resets made by an admin
+CREATE TABLE IF NOT EXISTS user_tokens (
+  id          BIGSERIAL PRIMARY KEY,
+  user_id     BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  purpose     TEXT NOT NULL,                 -- setup | reset
+  token_hash  TEXT NOT NULL UNIQUE,          -- sha256 of the token; the token itself is never stored
+  expires_at  TIMESTAMPTZ NOT NULL,
+  used_at     TIMESTAMPTZ,
+  created_by  BIGINT REFERENCES users(id),
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS user_tokens_user_idx ON user_tokens(user_id);

@@ -4,6 +4,7 @@ import { rateLimit, ipKeyGenerator } from 'express-rate-limit';
 import { one, q } from '../db.js';
 import { setSession, clearSession, publicUser, requireAuth } from '../auth.js';
 import { bad, isEmail, randomCode, HttpError } from '../util.js';
+import { findUserToken, useUserToken } from '../tokens.js';
 
 const r = Router();
 // behind Cloudflare every request reaches us from a Cloudflare address, so count attempts per real visitor
@@ -39,6 +40,24 @@ r.post('/login', limiter, async (req, res) => {
   if (!u || !(await bcrypt.compare(String(password || ''), u.password_hash))) throw new HttpError(401, 'Wrong email or password');
   if (u.status !== 'active') throw new HttpError(403, 'This account is suspended — contact support');
   await q('UPDATE users SET last_login_at=now() WHERE id=$1', [u.id]);
+  setSession(res, u);
+  res.json({ user: publicUser(u) });
+});
+
+// one-time password links made by an admin (invites and resets)
+const LINK_GONE = 'This link has expired or was already used. Ask an admin for a new one.';
+r.get('/password-link', limiter, async (req, res) => {
+  const t = await findUserToken(String(req.query.token || ''));
+  if (!t) throw bad(LINK_GONE);
+  res.json({ email: t.email, name: t.name, purpose: t.purpose });
+});
+r.post('/password-link', limiter, async (req, res) => {
+  const { token, password } = req.body || {};
+  if (!password || String(password).length < 8) throw bad('Password must be at least 8 characters');
+  const t = await findUserToken(String(token || ''));
+  if (!t || !(await useUserToken(t.id))) throw bad(LINK_GONE);
+  const u = await one('UPDATE users SET password_hash=$2, last_login_at=now() WHERE id=$1 RETURNING *', [t.user_id, await bcrypt.hash(String(password), 10)]);
+  if (u.status !== 'active') throw new HttpError(403, 'This account is suspended — contact support');
   setSession(res, u);
   res.json({ user: publicUser(u) });
 });
