@@ -5,7 +5,6 @@ import { useApp } from '../../lib/store.jsx';
 import { useLiveAccount } from '../../lib/socket.js';
 import { money, signedMoney, date, dateTime, sizeLabel, pair, price, qty, phaseName, TYPE_LABEL, PHASE_LABEL } from '../../lib/format.js';
 import { Badge, Empty, Field, Loading, Modal, Stat, StatusBadge } from '../../components/ui.jsx';
-import { DailyPnlChart } from '../../components/Charts.jsx';
 
 const useLoad = (path) => {
   const [data, setData] = useState(null);
@@ -13,53 +12,6 @@ const useLoad = (path) => {
   useEffect(() => { load(); }, [load]);
   return [data, load];
 };
-
-// ---------------- overview ----------------
-export function AdminOverview() {
-  const [d] = useLoad('/admin/stats');
-  if (!d) return <Loading />;
-  if (d.error) return <Empty title="Couldn’t load stats">{d.error}</Empty>;
-  const s = d.stats;
-  return (
-    <>
-      <div className="page-title"><div><h1>Overview</h1><p>Live numbers for My Block Trade.</p></div></div>
-      {(s.in_review > 0 || s.payouts_pending > 0) && (
-        <div className="callout warn" style={{ marginBottom: 16 }}>
-          <div><b>Needs your attention:</b> <span className="muted">{s.in_review} account{s.in_review === 1 ? '' : 's'} waiting for funding approval, {s.payouts_pending} payout{s.payouts_pending === 1 ? '' : 's'} to process ({money(s.payouts_pending_amount)}).</span></div>
-          <div className="row">
-            {s.in_review > 0 && <Link className="btn btn-primary btn-sm" to="/admin/accounts?status=review">Review accounts</Link>}
-            {s.payouts_pending > 0 && <Link className="btn btn-ghost btn-sm" to="/admin/payouts">Process payouts</Link>}
-          </div>
-        </div>
-      )}
-      <div className="grid g4">
-        <Stat label="Revenue, all time" value={money(s.revenue)} sub={`${money(s.revenue_30d)} in the last 30 days`} />
-        <Stat label="Challenges sold" value={s.challenges_sold} sub={`${s.traders} registered traders`} />
-        <Stat label="Paid out to traders" value={money(s.payouts_paid)} sub={`${money(s.payouts_pending_amount)} pending`} />
-        <Stat label="Affiliate commissions due" value={money(s.commissions_pending)} />
-      </div>
-      <div className="grid g4 mt">
-        <Stat label="In evaluation" value={s.in_evaluation} />
-        <Stat label="Funded" value={s.funded} />
-        <Stat label="Waiting (review / fee)" value={`${s.in_review} / ${s.awaiting_fee}`} />
-        <Stat label="Failed" value={s.failed} sub={`${s.open_positions} open positions right now`} />
-      </div>
-      <div className="grid g2 mt">
-        <div className="panel">
-          <div className="panel-head"><h2>Revenue, last 30 days</h2></div>
-          <DailyPnlChart days={d.daily.map((x) => ({ day: x.day, pnl: Number(x.revenue) }))} />
-        </div>
-        <div className="panel">
-          <div className="panel-head"><h2>By program</h2></div>
-          {d.byProgram.length ? (
-            <table className="table"><thead><tr><th>Program</th><th className="right">Orders</th><th className="right">Revenue</th></tr></thead>
-              <tbody>{d.byProgram.map((p) => <tr key={p.name}><td>{p.name}</td><td className="right">{p.orders}</td><td className="right">{money(p.revenue)}</td></tr>)}</tbody></table>
-          ) : <Empty title="No sales yet" />}
-        </div>
-      </div>
-    </>
-  );
-}
 
 // ---------------- accounts ----------------
 const ACC_FILTERS = [['', 'All'], ['review', 'Under review'], ['active', 'Active'], ['awaiting_fee', 'Fee due'], ['failed', 'Failed']];
@@ -120,7 +72,7 @@ export function AdminAccounts() {
                 const pl = Number(a.equity) - Number(a.account_size);
                 return (
                   <tr key={a.id}>
-                    <td><Link to={`/admin/accounts/${a.id}`}><b>{a.login}</b></Link></td>
+                    <td><Link to={`/dashboard/accounts/${a.id}`}><b>{a.login}</b></Link></td>
                     <td>{a.user_name}<div className="faint" style={{ fontSize: '.78rem' }}>{a.email}</div></td>
                     <td>{sizeLabel(Number(a.account_size))} {TYPE_LABEL[a.program_type]}</td>
                     <td>{phaseName(a)}</td>
@@ -272,7 +224,7 @@ export function AdminPayouts() {
                 <tr key={p.id}>
                   <td className="nowrap">{dateTime(p.created_at)}</td>
                   <td>{p.user_name}<div className="faint" style={{ fontSize: '.78rem' }}>{p.email}</div></td>
-                  <td><Link to={`/admin/accounts/${p.account_id}`}>{p.login}</Link></td>
+                  <td><Link to={`/dashboard/accounts/${p.account_id}`}>{p.login}</Link></td>
                   <td className="right">{money(p.gross_profit)}</td>
                   <td className="right"><b>{money(p.amount)}</b></td>
                   <td style={{ maxWidth: 240 }}><div>{p.network}</div><div className="faint" style={{ fontSize: '.78rem', wordBreak: 'break-all' }}>{p.wallet_address}</div></td>

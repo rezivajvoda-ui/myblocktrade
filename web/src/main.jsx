@@ -1,6 +1,6 @@
 import { StrictMode, lazy, Suspense, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import '@fontsource-variable/hanken-grotesk/wght.css';
 import '@fontsource-variable/hanken-grotesk/wght-italic.css';
 import './styles.css';
@@ -19,8 +19,9 @@ import { Payouts, Affiliate, Profile } from './pages/app/Wallet.jsx';
 import { Loading, Empty } from './components/ui.jsx';
 
 const Terminal = lazy(() => import('./pages/app/Terminal.jsx'));
+const DashLayout = lazy(() => import('./pages/dashboard/DashLayout.jsx'));
+const DashOverview = lazy(() => import('./pages/dashboard/Overview.jsx'));
 const Admin = {
-  Overview: lazy(() => import('./pages/admin/Admin.jsx').then((m) => ({ default: m.AdminOverview }))),
   Accounts: lazy(() => import('./pages/admin/Admin.jsx').then((m) => ({ default: m.AdminAccounts }))),
   AccountDetail: lazy(() => import('./pages/admin/Admin.jsx').then((m) => ({ default: m.AdminAccountDetail }))),
   Payouts: lazy(() => import('./pages/admin/Admin.jsx').then((m) => ({ default: m.AdminPayouts }))),
@@ -31,6 +32,12 @@ const Admin = {
   Commissions: lazy(() => import('./pages/admin/Admin.jsx').then((m) => ({ default: m.AdminCommissions }))),
   Settings: lazy(() => import('./pages/admin/Admin.jsx').then((m) => ({ default: m.AdminSettings }))),
 };
+
+// the old admin panel moved to /dashboard: keep old links and bookmarks working
+function AdminMoved() {
+  const { pathname, search } = useLocation();
+  return <Navigate to={`${pathname.replace(/^\/admin/, '/dashboard')}${search}`} replace />;
+}
 
 function ScrollTop() {
   const { pathname, hash } = useLocation();
@@ -71,8 +78,8 @@ function App() {
           <Route path="affiliate" element={<Affiliate />} />
           <Route path="profile" element={<Profile />} />
         </Route>
-        <Route path="admin" element={<RequireUser admin><AppLayout /></RequireUser>}>
-          <Route index element={S(<Admin.Overview />)} />
+        <Route path="dashboard" element={<RequireUser admin>{S(<DashLayout />)}</RequireUser>}>
+          <Route index element={S(<DashOverview />)} />
           <Route path="accounts" element={S(<Admin.Accounts />)} />
           <Route path="accounts/:id" element={S(<Admin.AccountDetail />)} />
           <Route path="payouts" element={S(<Admin.Payouts />)} />
@@ -83,6 +90,7 @@ function App() {
           <Route path="affiliates" element={S(<Admin.Commissions />)} />
           <Route path="settings" element={S(<Admin.Settings />)} />
         </Route>
+        <Route path="admin/*" element={<AdminMoved />} />
         <Route path="*" element={<SiteLayout />}>
           <Route path="*" element={<div className="wrap" style={{ padding: '80px 0' }}><Empty title="Page not found"><a href="/">Go to the homepage</a></Empty></div>} />
         </Route>

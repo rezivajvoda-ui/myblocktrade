@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { LayoutGrid, PlusSquare, CandlestickChart, Wallet, Users, Receipt, UserCog, Gauge, ShieldCheck, Banknote, ShoppingCart, Layers, UserRound, Ticket, Handshake, Settings, Menu, LogOut, Globe } from 'lucide-react';
+import { LayoutGrid, PlusSquare, CandlestickChart, Wallet, Users, Receipt, UserCog, Gauge, Menu, LogOut, Globe } from 'lucide-react';
 import { useApp } from '../../lib/store.jsx';
 import { useStatusEvents, reconnectSocket } from '../../lib/socket.js';
 import { Logo, Loading } from '../../components/ui.jsx';
@@ -57,15 +57,7 @@ export default function AppLayout() {
         {isAdmin && (
           <>
             <div className="side-label">Admin</div>
-            <L to="/admin" icon={Gauge} end>Overview</L>
-            <L to="/admin/accounts" icon={ShieldCheck}>Accounts</L>
-            <L to="/admin/payouts" icon={Banknote}>Payouts</L>
-            <L to="/admin/orders" icon={ShoppingCart}>Orders</L>
-            <L to="/admin/programs" icon={Layers}>Programs</L>
-            <L to="/admin/users" icon={UserRound}>Users</L>
-            <L to="/admin/coupons" icon={Ticket}>Coupons</L>
-            <L to="/admin/affiliates" icon={Handshake}>Affiliates</L>
-            <L to="/admin/settings" icon={Settings}>Settings</L>
+            <a className="navlink" href="/dashboard"><Gauge size={17} aria-hidden="true" />Managers’ dashboard</a>
           </>
         )}
         <div className="side-foot">

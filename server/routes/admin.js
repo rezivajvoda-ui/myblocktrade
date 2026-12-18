@@ -38,6 +38,153 @@ r.get('/stats', async (_req, res) => {
   res.json({ stats: s, daily, byProgram, engine: { loaded: engine.accounts.size } });
 });
 
+// ---------- managers' dashboard ----------
+const num = (v) => Number(v) || 0;
+
+// live numbers from the trading engine: open exposure, profit owed on funded accounts, accounts close to a floor
+function engineSnapshot() {
+  let openPositions = 0, exposure = 0, profitOwed = 0, fundedEquity = 0;
+  const bySymbol = new Map();
+  const near = [];
+  for (const st of engine.accounts.values()) {
+    const m = engine.metrics(st);
+    const L = engine.limitsFor(st.acc);
+    for (const p of m.positions) {
+      openPositions++;
+      const notional = Math.abs(num(p.qty) * num(p.mark));
+      exposure += notional;
+      const cur = bySymbol.get(p.symbol) || { symbol: p.symbol, notional: 0, positions: 0, long: 0, short: 0 };
+      cur.notional += notional; cur.positions++; cur[p.side === 'short' ? 'short' : 'long'] += notional;
+      bySymbol.set(p.symbol, cur);
+    }
+    if (st.acc.status !== 'active') continue;
+    if (st.acc.phase === 'funded') {
+      fundedEquity += m.equity;
+      profitOwed += Math.max(0, m.equity - num(st.acc.account_size)) * (L.profit_split / 100);
+    }
+    const dailyRoom = Number.isFinite(L.dailyFloor) && L.dailyAmt > 0 ? (m.equity - L.dailyFloor) / L.dailyAmt : Infinity;
+    const maxRoom = Number.isFinite(L.maxFloor) && L.maxAmt > 0 ? (m.equity - L.maxFloor) / L.maxAmt : Infinity;
+    const room = Math.min(dailyRoom, maxRoom);
+    if (room < 0.35) {
+      near.push({ id: st.acc.id, login: st.acc.login, user_id: st.acc.user_id, phase: st.acc.phase, program: st.acc.program_name,
+        size: num(st.acc.account_size), equity: m.equity, open: m.positions.length,
+        room: Math.max(0, room), limit: dailyRoom <= maxRoom ? 'daily' : 'max' });
+    }
+  }
+  near.sort((a, b) => a.room - b.room);
+  return {
+    openPositions, exposure, profitOwed, fundedEquity,
+    bySymbol: [...bySymbol.values()].sort((a, b) => b.notional - a.notional).slice(0, 6),
+    near: near.slice(0, 8),
+  };
+}
+
+const ACTIVITY_SQL = `
+  SELECT * FROM (
+    SELECT 'signup' AS kind, u.created_at AS at, u.name AS who, NULL::bigint AS account_id, NULL::text AS login,
+           NULL::numeric AS amount, NULL::text AS detail
+      FROM users u WHERE u.role='trader'
+    UNION ALL
+    SELECT 'order', o.paid_at, u.name, o.account_id, NULL, o.amount,
+           CASE WHEN o.kind='pass_fee' THEN 'Activation fee' WHEN o.kind='grant' THEN 'Free account' ELSE COALESCE(p.name,'Challenge') || ' · ' || to_char(o.account_size,'FM$999,999,999') END
+      FROM orders o JOIN users u ON u.id=o.user_id LEFT JOIN programs p ON p.id=o.program_id WHERE o.status='paid' AND o.paid_at IS NOT NULL
+    UNION ALL
+    SELECT e.type, e.created_at, u.name, a.id, a.login, NULL, e.message
+      FROM account_events e JOIN accounts a ON a.id=e.account_id JOIN users u ON u.id=a.user_id
+      WHERE e.type IN ('phase_passed','review','awaiting_fee','funded','failed','payout','payout_paid','payout_rejected')
+    UNION ALL
+    SELECT 'trade', x.closed_at, u.name, a.id, a.login, x.pnl - x.fees, x.symbol || ' ' || x.side
+      FROM positions x JOIN accounts a ON a.id=x.account_id JOIN users u ON u.id=a.user_id
+      WHERE x.status='closed' AND x.closed_at > now() - interval '7 days'
+  ) t WHERE at IS NOT NULL ORDER BY at DESC LIMIT $1`;
+
+r.get('/dashboard', async (req, res) => {
+  const days = [1, 7, 30, 90].includes(Number(req.query.days)) ? Number(req.query.days) : 30;
+  const P = [days];
+  // range = the last N calendar days including today (UTC); prev = the N days before that
+  const range = `>= current_date - ($1::int - 1)`;
+  const prev = `>= current_date - (2 * $1::int - 1) AND paid_at::date < current_date - ($1::int - 1)`;
+
+  const [sales, daily, byProgram, byCoin, traders, signups, funnel, passFail, failReasons, payouts, activity] = await Promise.all([
+    one(`SELECT
+        COALESCE(sum(amount) FILTER (WHERE paid_at::date ${range}),0) AS revenue,
+        count(*) FILTER (WHERE paid_at::date ${range})::int AS orders,
+        COALESCE(sum(discount) FILTER (WHERE paid_at::date ${range}),0) AS discounts,
+        COALESCE(sum(amount) FILTER (WHERE paid_at::date ${prev}),0) AS prev_revenue,
+        count(*) FILTER (WHERE paid_at::date ${prev})::int AS prev_orders,
+        COALESCE(sum(amount) FILTER (WHERE paid_at::date = current_date),0) AS today_revenue,
+        count(*) FILTER (WHERE paid_at::date = current_date)::int AS today_orders,
+        COALESCE(sum(amount),0) AS all_revenue, count(*)::int AS all_orders
+      FROM orders WHERE status='paid' AND kind<>'grant'`, P),
+    many(`SELECT to_char(d,'YYYY-MM-DD') AS day, COALESCE(sum(o.amount),0) AS revenue, count(o.id)::int AS orders
+      FROM generate_series(current_date - ($1::int - 1), current_date, interval '1 day') d
+      LEFT JOIN orders o ON o.status='paid' AND o.kind<>'grant' AND o.paid_at::date = d::date
+      GROUP BY d ORDER BY d`, P),
+    many(`SELECT COALESCE(p.name,'Other') AS name, count(o.id)::int AS orders, COALESCE(sum(o.amount),0) AS revenue
+      FROM orders o LEFT JOIN programs p ON p.id=o.program_id
+      WHERE o.status='paid' AND o.kind<>'grant' AND o.paid_at::date ${range} GROUP BY 1 ORDER BY revenue DESC`, P),
+    many(`SELECT CASE WHEN provider='test' THEN 'Test' WHEN provider='admin' THEN 'Manual'
+                      WHEN upper(pay_currency) LIKE 'USDT%' THEN 'USDT' WHEN upper(pay_currency) LIKE 'USDC%' THEN 'USDC'
+                      WHEN upper(pay_currency) LIKE 'BTC%' THEN 'BTC' WHEN upper(pay_currency) LIKE 'ETH%' THEN 'ETH'
+                      ELSE COALESCE(upper(pay_currency),'Other') END AS coin,
+             count(*)::int AS orders, COALESCE(sum(amount),0) AS revenue
+      FROM orders WHERE status='paid' AND kind<>'grant' AND paid_at::date ${range} GROUP BY 1 ORDER BY revenue DESC`, P),
+    one(`SELECT
+        (SELECT count(*)::int FROM users WHERE role='trader') AS traders,
+        (SELECT count(*)::int FROM users WHERE role='trader' AND created_at::date ${range}) AS new_traders,
+        (SELECT count(*)::int FROM users WHERE role='trader' AND created_at::date >= current_date - (2 * $1::int - 1) AND created_at::date < current_date - ($1::int - 1)) AS prev_new_traders,
+        count(*) FILTER (WHERE status='active' AND phase='phase1')::int AS phase1,
+        count(*) FILTER (WHERE status='active' AND phase='phase2')::int AS phase2,
+        count(*) FILTER (WHERE status='review')::int AS review,
+        count(*) FILTER (WHERE status='awaiting_fee')::int AS awaiting_fee,
+        count(*) FILTER (WHERE status='active' AND phase='funded')::int AS funded,
+        COALESCE(sum(account_size) FILTER (WHERE status='active' AND phase='funded'),0) AS funded_capital,
+        COALESCE(sum(account_size) FILTER (WHERE status='active' AND phase<>'funded'),0) AS eval_capital,
+        count(*) FILTER (WHERE status='failed' AND failed_at::date ${range})::int AS failed_range
+      FROM accounts`, P),
+    many(`SELECT to_char(d,'YYYY-MM-DD') AS day, count(u.id)::int AS n
+      FROM generate_series(current_date - ($1::int - 1), current_date, interval '1 day') d
+      LEFT JOIN users u ON u.role='trader' AND u.created_at::date = d::date GROUP BY d ORDER BY d`, P),
+    one(`SELECT count(*)::int AS started,
+        count(*) FILTER (WHERE a.funded_at IS NOT NULL OR a.status IN ('review','awaiting_fee'))::int AS passed,
+        count(*) FILTER (WHERE a.funded_at IS NOT NULL)::int AS funded,
+        count(*) FILTER (WHERE EXISTS (SELECT 1 FROM payouts p WHERE p.account_id=a.id AND p.status='paid'))::int AS paid_out
+      FROM accounts a WHERE a.created_at::date ${range}`, P),
+    one(`SELECT
+        count(*) FILTER (WHERE e.type IN ('review','awaiting_fee') OR (e.type='phase_passed' AND e.message NOT LIKE '%started%'))::int AS passes,
+        count(*) FILTER (WHERE e.type='failed' AND a.phase<>'funded')::int AS eval_fails,
+        count(*) FILTER (WHERE e.type='failed' AND a.phase='funded')::int AS funded_breaches
+      FROM account_events e JOIN accounts a ON a.id=e.account_id WHERE e.created_at::date ${range}`, P),
+    many(`SELECT CASE WHEN e.message LIKE 'Daily loss%' THEN 'Daily loss limit' WHEN e.message LIKE 'Maximum loss%' THEN 'Max loss limit' ELSE 'Closed by admin' END AS reason,
+             count(*)::int AS n
+      FROM account_events e WHERE e.type='failed' AND e.created_at::date ${range} GROUP BY 1 ORDER BY n DESC`, P),
+    one(`SELECT
+        count(*) FILTER (WHERE status IN ('requested','approved'))::int AS pending,
+        COALESCE(sum(amount) FILTER (WHERE status IN ('requested','approved')),0) AS pending_amount,
+        count(*) FILTER (WHERE status='paid' AND processed_at::date ${range})::int AS paid_range,
+        COALESCE(sum(amount) FILTER (WHERE status='paid' AND processed_at::date ${range}),0) AS paid_range_amount,
+        COALESCE(sum(amount) FILTER (WHERE status='paid'),0) AS paid_all,
+        COALESCE((SELECT sum(amount) FROM commissions WHERE status='pending'),0) AS commissions_pending
+      FROM payouts`, P),
+    many(ACTIVITY_SQL, [30]),
+  ]);
+
+  res.json({ days, sales, daily, byProgram, byCoin, traders, signups, funnel, passFail, failReasons, payouts, activity, live: engineSnapshot(), at: new Date().toISOString() });
+});
+
+// lighter call the dashboard polls for the live feed
+r.get('/live', async (_req, res) => {
+  const [activity, counts] = await Promise.all([
+    many(ACTIVITY_SQL, [30]),
+    one(`SELECT
+        (SELECT count(*)::int FROM accounts WHERE status='review') AS review,
+        (SELECT count(*)::int FROM accounts WHERE status='awaiting_fee') AS awaiting_fee,
+        (SELECT count(*)::int FROM payouts WHERE status IN ('requested','approved')) AS payouts,
+        (SELECT COALESCE(sum(amount),0) FROM payouts WHERE status IN ('requested','approved')) AS payouts_amount`),
+  ]);
+  res.json({ activity, counts, live: engineSnapshot(), at: new Date().toISOString() });
+});
+
 // ---------- programs ----------
 function cleanProgram(b) {
   const types = ['one_step', 'two_step', 'instant', 'pay_after_pass'];
