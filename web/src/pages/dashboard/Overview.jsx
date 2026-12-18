@@ -144,8 +144,6 @@ export default function Overview() {
 
   const daily = d.daily.map((x) => ({ key: x.day, label: dayLabel(x.day), value: n(x.revenue), orders: x.orders }));
   const coins = d.byCoin.map((c) => ({ label: c.coin, value: n(c.revenue), orders: c.orders }));
-  const coinParts = [...coins.slice(0, 3).map((c, i) => ({ ...c, color: C.cat[i], ink: i === 0 ? '#fff' : '#04100a' }))];
-  if (coins.length > 3) coinParts.push({ label: 'Other', value: coins.slice(3).reduce((a, c) => a + c.value, 0), color: C.other, ink: '#fff' });
   const decided = n(pf.passes) + n(pf.eval_fails);
   const passRate = decided ? Math.round((n(pf.passes) / decided) * 100) : null;
   const reasonColor = { 'Daily loss limit': C.cat[0], 'Max loss limit': C.cat[1], 'Closed by admin': C.cat[2] };
@@ -217,8 +215,8 @@ export default function Overview() {
             <Card title="Revenue by program" sub={period}>
               <BarList rows={d.byProgram.map((p) => ({ label: p.name, value: n(p.revenue), sub: `${p.orders} order${p.orders === 1 ? '' : 's'}` }))} empty="No sales in this period" />
             </Card>
-            <Card title="Paid with" sub={`Share of revenue by coin, ${period}`}>
-              <SegmentBar parts={coinParts} label="Revenue by coin" empty="No sales in this period" />
+            <Card title="Paid with" sub={`Revenue by coin, ${period}`}>
+              <BarList rows={coins.map((c) => ({ label: c.label, value: c.value, sub: `${c.orders} order${c.orders === 1 ? '' : 's'}` }))} empty="No sales in this period" />
             </Card>
           </div>
 
