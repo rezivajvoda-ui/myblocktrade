@@ -195,3 +195,27 @@ CREATE TABLE IF NOT EXISTS user_tokens (
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS user_tokens_user_idx ON user_tokens(user_id);
+
+-- every change an admin makes in the dashboard
+CREATE TABLE IF NOT EXISTS admin_audit (
+  id          BIGSERIAL PRIMARY KEY,
+  admin_id    BIGINT REFERENCES users(id) ON DELETE SET NULL,
+  admin_email TEXT NOT NULL,
+  method      TEXT NOT NULL,
+  route       TEXT NOT NULL,
+  params      JSONB,
+  details     JSONB,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS admin_audit_created_idx ON admin_audit(created_at DESC);
+
+-- sign-ins, used to spot one person running several accounts
+CREATE TABLE IF NOT EXISTS user_logins (
+  id          BIGSERIAL PRIMARY KEY,
+  user_id     BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  ip          TEXT NOT NULL,
+  user_agent  TEXT,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS user_logins_user_idx ON user_logins(user_id);
+CREATE INDEX IF NOT EXISTS user_logins_ip_idx ON user_logins(ip);

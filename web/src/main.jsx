@@ -21,6 +21,11 @@ import { Loading, Empty } from './components/ui.jsx';
 const Terminal = lazy(() => import('./pages/app/Terminal.jsx'));
 const DashLayout = lazy(() => import('./pages/dashboard/DashLayout.jsx'));
 const DashOverview = lazy(() => import('./pages/dashboard/Overview.jsx'));
+const DashPages = {
+  Risk: lazy(() => import('./pages/dashboard/Pages.jsx').then((m) => ({ default: m.RiskPage }))),
+  Audit: lazy(() => import('./pages/dashboard/Pages.jsx').then((m) => ({ default: m.AuditPage }))),
+  Profile: lazy(() => import('./pages/dashboard/Pages.jsx').then((m) => ({ default: m.UserProfile }))),
+};
 const Admin = {
   Accounts: lazy(() => import('./pages/admin/Admin.jsx').then((m) => ({ default: m.AdminAccounts }))),
   AccountDetail: lazy(() => import('./pages/admin/Admin.jsx').then((m) => ({ default: m.AdminAccountDetail }))),
@@ -87,6 +92,9 @@ function App() {
           <Route path="orders" element={S(<Admin.Orders />)} />
           <Route path="programs" element={S(<Admin.Programs />)} />
           <Route path="users" element={S(<Admin.Users />)} />
+          <Route path="users/:id" element={S(<DashPages.Profile />)} />
+          <Route path="risk" element={S(<DashPages.Risk />)} />
+          <Route path="activity" element={S(<DashPages.Audit />)} />
           <Route path="coupons" element={S(<Admin.Coupons />)} />
           <Route path="affiliates" element={S(<Admin.Commissions />)} />
           <Route path="settings" element={S(<Admin.Settings />)} />

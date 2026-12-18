@@ -121,4 +121,6 @@ export const DEFAULT_SETTINGS = {
   auto_fund: false, // if true, passing the final phase funds the account without admin review
   day_reset_utc_hour: 0,
   announcement: '',
+  telegram_chat_ids: '', // team chats that get alerts (comma separated)
+  telegram_events: { order_paid: true, passed: true, payout_requested: true, failed: false },
 };

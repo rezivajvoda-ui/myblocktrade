@@ -5,6 +5,7 @@ import { useApp } from '../../lib/store.jsx';
 import { useLiveAccount } from '../../lib/socket.js';
 import { money, signedMoney, date, dateTime, sizeLabel, pair, price, qty, phaseName, TYPE_LABEL, PHASE_LABEL } from '../../lib/format.js';
 import { Badge, Empty, Field, Loading, Modal, Stat, StatusBadge } from '../../components/ui.jsx';
+import { FlagList, ExportButton } from '../dashboard/Pages.jsx';
 
 const useLoad = (path) => {
   const [data, setData] = useState(null);
@@ -58,7 +59,7 @@ export function AdminAccounts() {
   useEffect(() => { const t = setTimeout(load, 200); return () => clearTimeout(t); }, [load]);
   return (
     <>
-      <div className="page-title"><div><h1>Accounts</h1><p>Every challenge and funded account.</p></div><button className="btn btn-primary" onClick={() => setGrant(true)}>Give a free account</button></div>
+      <div className="page-title"><div><h1>Accounts</h1><p>Every challenge and funded account.</p></div><div className="row"><ExportButton kind="accounts" /><button className="btn btn-primary" onClick={() => setGrant(true)}>Give a free account</button></div></div>
       <div className="spread" style={{ marginBottom: 14, flexWrap: 'wrap' }}>
         <div className="seg">{ACC_FILTERS.map(([k, l]) => <button key={k} aria-pressed={status === k} onClick={() => setStatus(k)}>{l}</button>)}</div>
         <input className="input" style={{ maxWidth: 280 }} placeholder="Search login, email or name" value={search} onChange={(e) => setSearch(e.target.value)} />
@@ -101,6 +102,9 @@ export function AdminAccountDetail() {
   const [failOpen, setFailOpen] = useState(false);
   const [reason, setReason] = useState('');
   const [note, setNote] = useState('');
+  const [toolOpen, setToolOpen] = useState(null);
+  const [toolText, setToolText] = useState('');
+  const [toolAmount, setToolAmount] = useState('');
   if (!d) return <Loading />;
   if (d.error) return <Empty title="Not found">{d.error}</Empty>;
   const a = d.account;
@@ -119,6 +123,14 @@ export function AdminAccountDetail() {
     try { await post(`/admin/accounts/${a.id}/note`, { message: note }); setNote(''); load(); } catch (e2) { toast(e2.message, 'bad'); }
   }
   const wins = d.trades.filter((t) => Number(t.pnl) - Number(t.fees) > 0).length;
+  async function tool(kind) {
+    try {
+      if (kind === 'retry') { await post(`/admin/accounts/${a.id}/retry`); toast('Free retry given: the trader has a new account', 'ok'); }
+      if (kind === 'reset') { await post(`/admin/accounts/${a.id}/reset`, { reason: toolText }); toast('Account reset to its starting balance', 'ok'); }
+      if (kind === 'adjust') { await post(`/admin/accounts/${a.id}/adjust`, { amount: toolAmount, reason: toolText }); toast('Balance changed', 'ok'); }
+      setToolOpen(null); setToolText(''); setToolAmount(''); load();
+    } catch (e) { toast(e.message, 'bad'); }
+  }
 
   return (
     <>
@@ -126,13 +138,37 @@ export function AdminAccountDetail() {
         <div>
           <div className="row" style={{ gap: 8, marginBottom: 8 }}><Badge tone="info">{phaseName(a)}</Badge><StatusBadge status={a.status} /></div>
           <h1>{a.login}</h1>
-          <p>{a.user_name} ({a.email}{a.country ? `, ${a.country}` : ''}), {sizeLabel(Number(a.account_size))} {a.program_name}, opened {date(a.created_at)}</p>
+          <p><Link to={`/dashboard/users/${a.user_id}`}>{a.user_name}</Link> ({a.email}{a.country ? `, ${a.country}` : ''}), {sizeLabel(Number(a.account_size))} {a.program_name}, opened {date(a.created_at)}</p>
         </div>
         <div className="row">
           {a.status === 'review' && <button className="btn btn-primary" onClick={approve}>Approve and fund</button>}
+          <button className="btn btn-ghost" onClick={() => setToolOpen('retry')}>Free retry</button>
+          <button className="btn btn-ghost" onClick={() => setToolOpen('reset')}>Reset</button>
+          {a.status === 'active' && <button className="btn btn-ghost" onClick={() => setToolOpen('adjust')}>Adjust balance</button>}
           {a.status !== 'failed' && <button className="btn btn-danger" onClick={() => setFailOpen(true)}>Close account</button>}
         </div>
       </div>
+      <FlagList flags={d.flags} />
+      {toolOpen && (
+        <Modal title={{ retry: 'Give a free retry', reset: 'Reset this account', adjust: 'Adjust the balance' }[toolOpen]} onClose={() => setToolOpen(null)}>
+          <form onSubmit={(e) => { e.preventDefault(); tool(toolOpen); }}>
+            {toolOpen === 'retry' && <p className="muted" style={{ marginTop: 0 }}>{a.user_name} gets a new {a.program_name} {sizeLabel(Number(a.account_size))} account for free. This account stays as it is.</p>}
+            {toolOpen === 'reset' && <>
+              <p className="muted" style={{ marginTop: 0 }}>The balance goes back to {money(a.account_size)}, trading days start from zero, and the account can trade again in the same phase{a.status === 'failed' ? ', even though it failed' : ''}. Open positions must be closed first.</p>
+              <Field label="Reason (optional)"><input className="input" value={toolText} onChange={(e) => setToolText(e.target.value)} /></Field>
+            </>}
+            {toolOpen === 'adjust' && <>
+              <p className="muted" style={{ marginTop: 0 }}>Add money (for example 250) or take it away (for example −100). The daily loss floor moves with it.</p>
+              <Field label="Amount in USD"><input className="input" type="number" step="0.01" required value={toolAmount} onChange={(e) => setToolAmount(e.target.value)} /></Field>
+              <Field label="Reason" hint="Shown in the account’s activity and the activity log"><input className="input" required value={toolText} onChange={(e) => setToolText(e.target.value)} /></Field>
+            </>}
+            <div className="row" style={{ justifyContent: 'flex-end' }}>
+              <button type="button" className="btn btn-ghost" onClick={() => setToolOpen(null)}>Cancel</button>
+              <button className="btn btn-primary">{{ retry: 'Give free retry', reset: 'Reset account', adjust: 'Change balance' }[toolOpen]}</button>
+            </div>
+          </form>
+        </Modal>
+      )}
       {a.fail_reason && <div className="callout bad" style={{ marginBottom: 16 }}><div><b>Failed:</b> {a.fail_reason}</div></div>}
       <div className="grid g4">
         <Stat label="Balance" value={money(v.balance)} />
@@ -199,7 +235,25 @@ export function AdminPayouts() {
   const [d, load] = useLoad('/admin/payouts');
   const [act, setAct] = useState(null); // { payout, kind }
   const [text, setText] = useState('');
+  const [sel, setSel] = useState(() => new Set());
+  const [busy, setBusy] = useState(false);
   if (!d) return <Loading />;
+  const open = (d.payouts || []).filter((p) => p.status === 'requested' || p.status === 'approved');
+  const picked = open.filter((p) => sel.has(p.id));
+  const toggle = (id) => setSel((x) => { const n = new Set(x); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const allOn = open.length > 0 && picked.length === open.length;
+  async function approveMany() {
+    setBusy(true);
+    let ok = 0;
+    for (const p of picked.filter((x) => x.status === 'requested')) {
+      try { await post(`/admin/payouts/${p.id}/approve`); ok++; } catch (e) { toast(`#${p.id}: ${e.message}`, 'bad'); }
+    }
+    setBusy(false); setSel(new Set()); toast(`${ok} payout${ok === 1 ? '' : 's'} approved`, 'ok'); load();
+  }
+  function copyWallets() {
+    const lines = ['wallet,network,amount,trader,account', ...picked.map((p) => [p.wallet_address, p.network, Number(p.amount).toFixed(2), p.email, p.login].join(','))];
+    navigator.clipboard.writeText(lines.join('\n')).then(() => toast(`${picked.length} wallet${picked.length === 1 ? '' : 's'} copied`, 'ok'), () => toast('Couldn’t copy', 'bad'));
+  }
   async function approve(p) {
     try { await post(`/admin/payouts/${p.id}/approve`); toast('Approved', 'ok'); load(); } catch (e) { toast(e.message, 'bad'); }
   }
@@ -214,16 +268,28 @@ export function AdminPayouts() {
   }
   return (
     <>
-      <div className="page-title"><div><h1>Payouts</h1><p>Send the amount to the trader’s wallet, then mark it paid with the transaction hash.</p></div></div>
+      <div className="page-title"><div><h1>Payouts</h1><p>Send the amount to the trader’s wallet, then mark it paid with the transaction hash.</p></div><ExportButton kind="payouts" /></div>
+      {picked.length > 0 && (
+        <div className="bulkbar" role="region" aria-label="Selected payouts">
+          <span><b>{picked.length}</b> selected · {money(picked.reduce((s2, p) => s2 + Number(p.amount), 0))} to send</span>
+          <div className="row">
+            {picked.some((p) => p.status === 'requested') && <button className="btn btn-primary btn-sm" disabled={busy} onClick={approveMany}>{busy ? 'Approving…' : 'Approve selected'}</button>}
+            <button className="btn btn-ghost btn-sm" onClick={copyWallets}>Copy wallets</button>
+            <button className="btn btn-quiet btn-sm" onClick={() => setSel(new Set())}>Clear</button>
+          </div>
+        </div>
+      )}
       <div className="panel">
         {d.payouts?.length ? (
           <div style={{ overflowX: 'auto' }}>
             <table className="table">
-              <thead><tr><th>Requested</th><th>Trader</th><th>Account</th><th className="right">Profit</th><th className="right">Send</th><th>Wallet</th><th>Status</th><th /></tr></thead>
+              <thead><tr><th><input type="checkbox" aria-label="Select all open payouts" checked={allOn} disabled={!open.length} onChange={() => setSel(allOn ? new Set() : new Set(open.map((p) => p.id)))} /></th><th>Requested</th><th>Trader</th><th>Account</th><th className="right">Profit</th><th className="right">Send</th><th>Wallet</th><th>Status</th><th /></tr></thead>
               <tbody>{d.payouts.map((p) => (
-                <tr key={p.id}>
+                <tr key={p.id} className={sel.has(p.id) ? 'row-on' : ''}>
+                  <td>{(p.status === 'requested' || p.status === 'approved') && <input type="checkbox" aria-label={`Select payout ${p.id}`} checked={sel.has(p.id)} onChange={() => toggle(p.id)} />}</td>
                   <td className="nowrap">{dateTime(p.created_at)}</td>
-                  <td>{p.user_name}<div className="faint" style={{ fontSize: '.78rem' }}>{p.email}</div></td>
+                  <td><Link to={`/dashboard/users/${p.user_id}`}>{p.user_name}</Link><div className="faint" style={{ fontSize: '.78rem' }}>{p.email}</div>
+                    {p.flags?.length > 0 && <div className="risk-chip" title={p.flags.join('\n')}><span aria-hidden="true">⚑</span> {p.flags.length} risk flag{p.flags.length === 1 ? '' : 's'}</div>}</td>
                   <td><Link to={`/dashboard/accounts/${p.account_id}`}>{p.login}</Link></td>
                   <td className="right">{money(p.gross_profit)}</td>
                   <td className="right"><b>{money(p.amount)}</b></td>
@@ -269,7 +335,7 @@ export function AdminOrders() {
   }
   return (
     <>
-      <div className="page-title"><div><h1>Orders</h1><p>Use “Mark paid” only when you’ve confirmed the payment yourself.</p></div></div>
+      <div className="page-title"><div><h1>Orders</h1><p>Use “Mark paid” only when you’ve confirmed the payment yourself.</p></div><ExportButton kind="orders" /></div>
       <div className="seg" style={{ marginBottom: 14 }}>{[['', 'All'], ['paid', 'Paid'], ['pending', 'Pending'], ['expired', 'Expired']].map(([k, l]) => <button key={k} aria-pressed={status === k} onClick={() => setStatus(k)}>{l}</button>)}</div>
       <div className="panel">
         {!d ? <Loading /> : d.orders.length ? (
@@ -483,6 +549,7 @@ export function AdminUsers() {
       <div className="page-title"><div><h1>Users</h1></div>
         <div className="row">
           <input className="input" style={{ maxWidth: 280 }} placeholder="Search name or email" aria-label="Search users" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <ExportButton kind="users" />
           <button type="button" className="btn btn-primary" onClick={() => setAdding(true)}>Add an admin</button>
         </div>
       </div>
@@ -501,7 +568,7 @@ export function AdminUsers() {
               <thead><tr><th>Name</th><th>Email</th><th>Country</th><th className="right">Accounts</th><th className="right">Spent</th><th>Referred by</th><th>Joined</th><th>Role</th><th /></tr></thead>
               <tbody>{d.users.map((u) => (
                 <tr key={u.id}>
-                  <td><b>{u.name}</b>{u.status === 'banned' && <> <Badge tone="bad">Suspended</Badge></>}</td>
+                  <td><Link to={`/dashboard/users/${u.id}`}><b>{u.name}</b></Link>{u.status === 'banned' && <> <Badge tone="bad">Suspended</Badge></>}</td>
                   <td>{u.email}</td>
                   <td className="muted">{u.country || '—'}</td>
                   <td className="right">{u.accounts}</td>
@@ -606,6 +673,36 @@ const SETTING_FIELDS = [
   ['Payouts and affiliates', [['first_payout_after_days', 'Days from funding to first payout', 'number'], ['payout_interval_days', 'Days between payouts', 'number'], ['min_payout', 'Minimum payout, USD', 'number'], ['payout_networks', 'Payout networks (comma separated)'], ['affiliate_pct', 'Affiliate commission, % of order', 'number'], ['auto_fund', 'Fund passed accounts automatically, without review', 'checkbox']]],
 ];
 
+function TelegramSettings({ s, setS }) {
+  const { toast } = useApp();
+  const [info, setInfo] = useState(null);
+  useEffect(() => { get('/admin/telegram').then(setInfo).catch(() => setInfo({ ready: false, events: {} })); }, []);
+  const ev = s.telegram_events || {};
+  async function test() {
+    try { const r = await post('/admin/telegram/test'); toast(`Test sent to ${r.sent} chat${r.sent === 1 ? '' : 's'}`, 'ok'); } catch (e) { toast(e.message, 'bad'); }
+  }
+  return (
+    <div className="panel panel-pad" style={{ marginBottom: 16 }}>
+      <h3 className="h3" style={{ marginBottom: 8 }}>Telegram alerts</h3>
+      {info && !info.ready && (
+        <div className="callout warn" style={{ marginBottom: 14 }}><div>
+          <b>Not connected yet.</b> <span className="muted">In Telegram, message @BotFather, send /newbot and follow the steps. Copy the token it gives you and add it on Railway as a variable named TELEGRAM_BOT_TOKEN on the web service.</span>
+        </div></div>
+      )}
+      <Field label="Chat IDs" hint="Who gets the alerts. Message your bot once, then get your ID from @userinfobot. For a group, add the bot to the group and use the group’s ID (it starts with -). Separate several with commas.">
+        <input className="input" value={s.telegram_chat_ids || ''} placeholder="123456789, -1001234567890" onChange={(e) => setS({ ...s, telegram_chat_ids: e.target.value })} />
+      </Field>
+      <div style={{ display: 'grid', gap: 10, margin: '6px 0 16px' }}>
+        {Object.entries(info?.events || {}).map(([k, label]) => (
+          <label key={k} className="check"><input type="checkbox" checked={!!ev[k]} onChange={(e) => setS({ ...s, telegram_events: { ...ev, [k]: e.target.checked } })} /><span>{label}</span></label>
+        ))}
+      </div>
+      <button type="button" className="btn btn-ghost btn-sm" disabled={!info?.ready} onClick={test}>Send a test message</button>
+      <span className="faint" style={{ marginLeft: 10, fontSize: '.84rem' }}>Save the settings first if you changed the chat IDs.</span>
+    </div>
+  );
+}
+
 export function AdminSettings() {
   const { toast } = useApp();
   const [s, setS] = useState(null);
@@ -637,6 +734,7 @@ export function AdminSettings() {
             ))}
           </div>
         ))}
+        <TelegramSettings s={s} setS={setS} />
         <button className="btn btn-primary btn-lg">Save settings</button>
       </form>
     </>

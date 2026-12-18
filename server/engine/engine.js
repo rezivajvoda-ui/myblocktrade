@@ -4,6 +4,10 @@ import { EventEmitter } from 'node:events';
 import { q, one, many, tx, getSettings } from '../db.js';
 import { priceFeed } from './prices.js';
 import { bad, forbidden, notFound, utcDay } from '../util.js';
+import { alert } from '../notify.js';
+
+const whoOf = async (acc) => (await one('SELECT name FROM users WHERE id=$1', [acc.user_id]).catch(() => null))?.name || 'A trader';
+const sizeOf = (acc) => `$${Number(acc.account_size).toLocaleString('en-US')}`;
 
 const TICK_MS = 500;
 const MAX_OPEN_POSITIONS = 50;
@@ -306,6 +310,7 @@ class Engine extends EventEmitter {
     st.orders = [];
     await q(`UPDATE accounts SET status='failed', fail_reason=$2, failed_at=now(), equity=balance, updated_at=now() WHERE id=$1`, [acc.id, reason]);
     await q(`INSERT INTO account_events (account_id, type, message) VALUES ($1,'failed',$2)`, [acc.id, reason]);
+    whoOf(acc).then((n) => alert('failed', `❌ ${n}'s account ${acc.login} (${acc.program_name} ${sizeOf(acc)}) stopped: ${reason}`));
     acc.status = 'failed';
     acc.fail_reason = reason;
     this.accounts.delete(Number(acc.id));
@@ -348,15 +353,18 @@ class Engine extends EventEmitter {
       await q(`UPDATE accounts SET status='awaiting_fee', equity=balance, updated_at=now() WHERE id=$1`, [acc.id]);
       await q(`INSERT INTO account_events (account_id, type, message) VALUES ($1,'awaiting_fee',$2)`, [acc.id, `${lastName} passed — pay the activation fee to get funded`]);
       acc.status = 'awaiting_fee';
+      whoOf(acc).then((n) => alert('passed', `✅ ${n} passed ${acc.program_name} ${sizeOf(acc)} (${acc.login}). Activation fee due.`));
     } else if (this.settings.auto_fund) {
       await q(`INSERT INTO account_events (account_id, type, message) VALUES ($1,'phase_passed',$2)`, [acc.id, `${lastName} passed`]);
       this.accounts.delete(Number(acc.id));
       await this.fundAccount(acc.id);
+      whoOf(acc).then((n) => alert('passed', `✅ ${n} passed ${acc.program_name} ${sizeOf(acc)} (${acc.login}) and was funded automatically.`));
       return;
     } else {
       await q(`UPDATE accounts SET status='review', equity=balance, updated_at=now() WHERE id=$1`, [acc.id]);
       await q(`INSERT INTO account_events (account_id, type, message) VALUES ($1,'review',$2)`, [acc.id, `${lastName} passed — funded account under review`]);
       acc.status = 'review';
+      whoOf(acc).then((n) => alert('passed', `✅ ${n} passed ${acc.program_name} ${sizeOf(acc)} (${acc.login}). Waiting for your review in the dashboard.`));
     }
     this.accounts.delete(Number(acc.id));
     this.emitStatus(st, 'passed');
@@ -560,6 +568,7 @@ class Engine extends EventEmitter {
         return rows[0];
       });
       acc.balance = size; acc.equity = size; acc.day_start_balance = size; acc.high_water = size; acc.last_payout_at = new Date();
+      whoOf(acc).then((n) => alert('payout_requested', `🏦 Payout request: ${n} asked for $${amount.toFixed(2)} from ${acc.login} (${network}).`));
       this.emit('account', acc.user_id, this.view(st));
       return payout;
     });

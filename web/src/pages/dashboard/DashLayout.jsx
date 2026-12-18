@@ -1,7 +1,7 @@
 // Shell for the managers' dashboard at /dashboard: its own sidebar, live counts, and the admin tools inside.
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { Gauge, ShieldCheck, Banknote, ShoppingCart, UserRound, Layers, Ticket, Handshake, Settings, LogOut, Globe, Menu, LayoutGrid } from 'lucide-react';
+import { Gauge, ShieldCheck, Banknote, ShoppingCart, UserRound, Layers, Ticket, Handshake, Settings, LogOut, Globe, Menu, LayoutGrid, ShieldAlert, History } from 'lucide-react';
 import { useApp } from '../../lib/store.jsx';
 import { get } from '../../lib/api.js';
 import { reconnectSocket } from '../../lib/socket.js';
@@ -52,11 +52,13 @@ export default function DashLayout() {
           <L to="/dashboard/payouts" icon={Banknote} badge={c.payouts}>Payouts</L>
           <L to="/dashboard/orders" icon={ShoppingCart}>Orders</L>
           <L to="/dashboard/users" icon={UserRound}>Users</L>
+          <L to="/dashboard/risk" icon={ShieldAlert} badge={c.flags}>Risk flags</L>
           <div className="dash-side-label">Setup</div>
           <L to="/dashboard/programs" icon={Layers}>Programs</L>
           <L to="/dashboard/coupons" icon={Ticket}>Coupons</L>
           <L to="/dashboard/affiliates" icon={Handshake}>Affiliates</L>
           <L to="/dashboard/settings" icon={Settings}>Settings</L>
+          <L to="/dashboard/activity" icon={History}>Activity log</L>
           <div className="dash-side-foot">
             <div className="who">{user?.name}</div>
             <div className="faint" style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{user?.email}</div>

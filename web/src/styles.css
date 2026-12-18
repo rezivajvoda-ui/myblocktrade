@@ -849,3 +849,22 @@ table.table { width: 100%; border-collapse: collapse; font-size: 0.88rem; font-v
 .linkbox { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; }
 .linkbox .input { font-size: .82rem; }
 .linkbox p { grid-column: 1 / -1; }
+
+/* dashboard: batch 1 */
+.r-1 { grid-template-columns: minmax(0, 1fr); }
+.ratio { display: inline-flex; align-items: center; gap: 5px; font-size: .82rem; font-weight: 600; margin-top: 4px; }
+.ratio-good { color: #2fcb4c; } .ratio-warning { color: #fbb315; } .ratio-critical { color: #eb6263; }
+.flag-mini { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.flag-mini li { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 10px; align-items: start; font-size: .88rem; }
+.flag-mini small { display: block; margin-top: 2px; font-size: .78rem; }
+.flag-mini small a { color: var(--ink-2, #98a39c); }
+.flag-box { display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px; border-radius: 12px; border: 1px solid rgba(220,60,61,.4); background: rgba(220,60,61,.08); margin-bottom: 16px; }
+.flag-box > svg { color: #eb6263; flex: none; margin-top: 2px; }
+.flag-box ul { margin: 6px 0 0; padding-left: 18px; color: #d9dfdb; font-size: .9rem; }
+.flag-explain { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 18px; }
+.flag-explain > div { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; display: grid; gap: 4px; font-size: .86rem; }
+.flag-explain span { color: var(--muted); }
+.bulkbar { position: sticky; top: 10px; z-index: 5; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 14px; margin-bottom: 12px; border-radius: 12px; border: 1px solid rgba(124,201,160,.4); background: #0c1a12; }
+.table tr.row-on td { background: rgba(124,201,160,.06); }
+.risk-chip { display: inline-flex; align-items: center; gap: 4px; margin-top: 4px; font-size: .74rem; font-weight: 600; color: #eb6263; background: rgba(220,60,61,.12); border-radius: 999px; padding: 2px 8px; cursor: help; }
+@media (max-width: 900px) { .flag-explain { grid-template-columns: 1fr; } }

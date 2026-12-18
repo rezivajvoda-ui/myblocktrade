@@ -7,10 +7,26 @@ import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { bad, notFound, isEmail, randomCode } from '../util.js';
 import { createUserToken, linkFor } from '../tokens.js';
+import { riskFlags, cachedRiskFlags, flagsFor } from '../risk.js';
+import { telegram, telegramReady, TELEGRAM_EVENTS } from '../notify.js';
+import { grantAccount as grantFree } from '../services.js';
 import { DEFAULT_SETTINGS } from '../defaults.js';
 
 const r = Router();
 r.use(requireAdmin);
+
+// activity log: every successful change an admin makes is recorded (passwords and tokens are never stored)
+r.use((req, res, next) => {
+  if (req.method === 'GET') return next();
+  res.on('finish', () => {
+    if (res.statusCode >= 400 || !req.route) return;
+    const body = { ...(req.body || {}) };
+    for (const k of Object.keys(body)) if (/pass|token|secret/i.test(k)) delete body[k];
+    q(`INSERT INTO admin_audit (admin_id, admin_email, method, route, params, details) VALUES ($1,$2,$3,$4,$5,$6)`,
+      [req.user.id, req.user.email, req.method, req.route.path, JSON.stringify(req.params || {}), JSON.stringify(body).slice(0, 4000)]).catch((e) => console.warn('[audit]', e.message));
+  });
+  next();
+});
 
 r.get('/stats', async (_req, res) => {
   const s = await one(`
@@ -171,8 +187,31 @@ r.get('/dashboard', async (req, res) => {
       FROM payouts`, P),
     many(ACTIVITY_SQL, [30]),
   ]);
+  const [money, months, flags] = await Promise.all([
+    one(`SELECT
+        COALESCE((SELECT sum(amount) FROM payouts WHERE status='paid' AND processed_at::date >= current_date - (2 * $1::int - 1) AND processed_at::date < current_date - ($1::int - 1)),0) AS prev_payouts,
+        COALESCE((SELECT sum(amount) FROM commissions WHERE created_at::date ${range}),0) AS commissions,
+        COALESCE((SELECT sum(amount) FROM commissions WHERE created_at::date >= current_date - (2 * $1::int - 1) AND created_at::date < current_date - ($1::int - 1)),0) AS prev_commissions`, P),
+    many(`SELECT to_char(m,'YYYY-MM') AS month,
+        COALESCE((SELECT sum(amount) FROM orders WHERE status='paid' AND kind<>'grant' AND date_trunc('month', paid_at)=m),0) AS revenue,
+        COALESCE((SELECT sum(amount) FROM payouts WHERE status='paid' AND date_trunc('month', processed_at)=m),0) AS payouts,
+        COALESCE((SELECT sum(amount) FROM commissions WHERE date_trunc('month', created_at)=m),0) AS commissions
+      FROM generate_series(date_trunc('month', now()) - interval '5 months', date_trunc('month', now()), interval '1 month') m ORDER BY m DESC`),
+    cachedRiskFlags(0),
+  ]);
+  const net = (rev, pay, com) => Number(rev) - Number(pay) - Number(com);
+  const firm = {
+    revenue: Number(sales.revenue), payouts: Number(payouts.paid_range_amount), commissions: Number(money.commissions),
+    net: net(sales.revenue, payouts.paid_range_amount, money.commissions),
+    prev_net: net(sales.prev_revenue, money.prev_payouts, money.prev_commissions),
+    payout_ratio: Number(sales.revenue) > 0 ? Number(payouts.paid_range_amount) / Number(sales.revenue) : null,
+    months: months.map((m) => ({ ...m, net: net(m.revenue, m.payouts, m.commissions) })),
+  };
+  const topFlags = [...flags].sort((a, b) => (a.severity === b.severity ? 0 : a.severity === 'high' ? -1 : 1)).slice(0, 6);
+  const flagNames = topFlags.length ? Object.fromEntries((await many('SELECT id, name FROM users WHERE id = ANY($1)', [[...new Set(topFlags.map((f) => f.user_id))]])).map((u) => [Number(u.id), u.name])) : {};
+  const flagSummary = { total: flags.length, high: flags.filter((f) => f.severity === 'high').length, top: topFlags.map((f) => ({ ...f, name: flagNames[f.user_id] || 'A trader' })) };
 
-  res.json({ days, sales, daily, byProgram, byCoin, traders, signups, funnel, passFail, failReasons, payouts, activity, live: engineSnapshot(), at: new Date().toISOString() });
+  res.json({ firm, flags: flagSummary, days, sales, daily, byProgram, byCoin, traders, signups, funnel, passFail, failReasons, payouts, activity, live: engineSnapshot(), at: new Date().toISOString() });
 });
 
 // lighter call the dashboard polls for the live feed
@@ -185,7 +224,8 @@ r.get('/live', async (_req, res) => {
         (SELECT count(*)::int FROM payouts WHERE status IN ('requested','approved')) AS payouts,
         (SELECT COALESCE(sum(amount),0) FROM payouts WHERE status IN ('requested','approved')) AS payouts_amount`),
   ]);
-  res.json({ activity, counts, live: engineSnapshot(), at: new Date().toISOString() });
+  const flags = await cachedRiskFlags();
+  res.json({ activity, counts: { ...counts, flags: new Set(flags.map((f) => f.user_id)).size }, live: engineSnapshot(), at: new Date().toISOString() });
 });
 
 // ---------- programs ----------
@@ -288,7 +328,8 @@ r.get('/accounts/:id', async (req, res) => {
   const live = await engine.getView(acc.id);
   const trades = await many(`SELECT * FROM positions WHERE account_id=$1 AND status='closed' ORDER BY closed_at DESC LIMIT 500`, [acc.id]);
   const events = await many('SELECT * FROM account_events WHERE account_id=$1 ORDER BY id DESC', [acc.id]);
-  res.json({ account: acc, live, trades, events });
+  const flags = flagsFor(await riskFlags(), { userId: acc.user_id, accountId: acc.id }).map((f) => f.message);
+  res.json({ account: acc, live, trades, events, flags });
 });
 r.post('/accounts/:id/approve', async (req, res) => {
   const acc = await one('SELECT status FROM accounts WHERE id=$1', [req.params.id]);
@@ -319,7 +360,8 @@ r.get('/payouts', async (req, res) => {
   const payouts = await many(
     `SELECT p.*, u.email, u.name AS user_name, a.login, a.account_size FROM payouts p JOIN users u ON u.id=p.user_id JOIN accounts a ON a.id=p.account_id ORDER BY (p.status IN ('requested','approved')) DESC, p.id DESC LIMIT 500`,
   );
-  res.json({ payouts });
+  const flags = await riskFlags();
+  res.json({ payouts: payouts.map((p) => ({ ...p, flags: flagsFor(flags, { userId: p.user_id, accountId: p.account_id }).map((f) => f.message) })) });
 });
 r.post('/payouts/:id/approve', async (req, res) => {
   const p = await one(`UPDATE payouts SET status='approved', admin_note=$2 WHERE id=$1 AND status='requested' RETURNING *`, [req.params.id, req.body?.note || null]);
@@ -393,6 +435,132 @@ r.post('/users/:id/password-link', async (req, res) => {
   res.json({ link: linkFor(req, token), expires: '48 hours' });
 });
 
+// ---------- risk flags ----------
+r.get('/risk', async (_req, res) => {
+  const flags = await riskFlags();
+  const ids = [...new Set(flags.map((f) => f.user_id))];
+  const users = ids.length ? await many('SELECT id, name, email FROM users WHERE id = ANY($1)', [ids]) : [];
+  const accIds = [...new Set(flags.map((f) => f.account_id).filter(Boolean))];
+  const accs = accIds.length ? await many('SELECT id, login, status, phase FROM accounts WHERE id = ANY($1)', [accIds]) : [];
+  const U = Object.fromEntries(users.map((u) => [u.id, u])), A = Object.fromEntries(accs.map((a) => [a.id, a]));
+  res.json({ flags: flags.map((f) => ({ ...f, user: U[f.user_id] || null, account: A[f.account_id] || null })) });
+});
+
+// ---------- activity log ----------
+r.get('/audit', async (req, res) => {
+  const before = Number(req.query.before) || null;
+  const rows = await many(
+    `SELECT id, admin_id, admin_email, method, route, params, details, created_at FROM admin_audit ${before ? 'WHERE id < $1' : ''} ORDER BY id DESC LIMIT 100`,
+    before ? [before] : [],
+  );
+  res.json({ entries: rows });
+});
+
+// ---------- trader profile ----------
+r.get('/users/:id', async (req, res) => {
+  const u = await one('SELECT u.*, r.email AS referred_by_email FROM users u LEFT JOIN users r ON r.id=u.referred_by WHERE u.id=$1', [req.params.id]);
+  if (!u) throw notFound('User not found');
+  const [accounts, orders, payouts, logins, linked] = await Promise.all([
+    many('SELECT id, login, program_name, account_size, phase, status, balance, equity, created_at, funded_at, failed_at FROM accounts WHERE user_id=$1 ORDER BY id DESC', [u.id]),
+    many(`SELECT o.id, o.kind, o.account_size, o.amount, o.status, o.provider, o.pay_currency, o.coupon_code, o.created_at, o.paid_at, p.name AS program FROM orders o LEFT JOIN programs p ON p.id=o.program_id WHERE o.user_id=$1 ORDER BY o.id DESC`, [u.id]),
+    many(`SELECT p.id, p.amount, p.status, p.network, p.wallet_address, p.tx_hash, p.created_at, p.processed_at, a.login FROM payouts p JOIN accounts a ON a.id=p.account_id WHERE p.user_id=$1 ORDER BY p.id DESC`, [u.id]),
+    many('SELECT ip, user_agent, created_at FROM user_logins WHERE user_id=$1 ORDER BY id DESC LIMIT 30', [u.id]),
+    many(`SELECT DISTINCT o.id, o.name, o.email, l2.ip FROM user_logins l1 JOIN user_logins l2 ON l2.ip=l1.ip AND l2.user_id<>l1.user_id JOIN users o ON o.id=l2.user_id WHERE l1.user_id=$1`, [u.id]),
+  ]);
+  const flags = flagsFor(await riskFlags(), { userId: u.id });
+  res.json({ user: { ...publicUser(u), status: u.status, last_login_at: u.last_login_at, referred_by_email: u.referred_by_email }, accounts, orders, payouts, logins, linked, flags });
+});
+
+// ---------- account tools ----------
+const loadAcc = async (id) => {
+  const a = await one('SELECT * FROM accounts WHERE id=$1', [id]);
+  if (!a) throw notFound('Account not found');
+  return a;
+};
+const hasOpen = async (id) => !!(await one(`SELECT 1 FROM positions WHERE account_id=$1 AND status='open' LIMIT 1`, [id]));
+
+// a new free account with the same program and size
+r.post('/accounts/:id/retry', async (req, res) => {
+  const a = await loadAcc(req.params.id);
+  if (!a.program_id) throw bad('This account has no program to copy');
+  const out = await grantFree({ userId: a.user_id, programId: a.program_id, size: Number(a.account_size) });
+  await q(`INSERT INTO account_events (account_id, type, message) VALUES ($1,'admin_note',$2)`, [a.id, `Free retry given by ${req.user.email}`]);
+  res.json({ ok: true, accountId: out?.accountId || out?.account_id || null });
+});
+
+// back to the starting balance in the same phase, trading again
+r.post('/accounts/:id/reset', async (req, res) => {
+  const a = await loadAcc(req.params.id);
+  if (await hasOpen(a.id)) throw bad('Close the open positions first');
+  if (a.status === 'review' || a.status === 'awaiting_fee') throw bad('This account is waiting for review or a fee. Approve or close it instead.');
+  await engine.withLock(Number(a.id), async () => {
+    await q(`UPDATE pending_orders SET status='cancelled', note='Account reset', updated_at=now() WHERE account_id=$1 AND status='pending'`, [a.id]);
+    await q(`UPDATE accounts SET status='active', balance=account_size, equity=account_size, day_start_balance=account_size, high_water=account_size,
+               trading_days=0, last_trade_day=NULL, phase_started_at=now(), fail_reason=NULL, failed_at=NULL, updated_at=now() WHERE id=$1`, [a.id]);
+    await q(`INSERT INTO account_events (account_id, type, message) VALUES ($1,'admin_note',$2)`, [a.id, `Account reset to ${Number(a.account_size).toFixed(2)} by ${req.user.email}${req.body?.reason ? ': ' + String(req.body.reason).slice(0, 300) : ''}`]);
+    await engine.load(a.id);
+  });
+  engine.emitView?.(a.id);
+  res.json({ ok: true });
+});
+
+// add or remove money (compensation, corrections)
+r.post('/accounts/:id/adjust', async (req, res) => {
+  const a = await loadAcc(req.params.id);
+  const amount = Math.round(Number(req.body?.amount) * 100) / 100;
+  const reason = String(req.body?.reason || '').trim().slice(0, 300);
+  if (!Number.isFinite(amount) || amount === 0) throw bad('Enter an amount, for example 250 or -100');
+  if (!reason) throw bad('Write a short reason');
+  if (a.status !== 'active') throw bad('Only active accounts can be adjusted');
+  if (Number(a.balance) + amount <= 0) throw bad('The balance can’t go below zero');
+  await engine.withLock(Number(a.id), async () => {
+    await q(`UPDATE accounts SET balance=balance+$2, equity=equity+$2, day_start_balance=day_start_balance+$2, high_water=GREATEST(high_water, balance+$2), updated_at=now() WHERE id=$1`, [a.id, amount]);
+    await q(`INSERT INTO account_events (account_id, type, message) VALUES ($1,'admin_note',$2)`, [a.id, `Balance ${amount > 0 ? '+' : '−'}$${Math.abs(amount).toFixed(2)} by ${req.user.email}: ${reason}`]);
+    await engine.load(a.id);
+  });
+  engine.emitView?.(a.id);
+  res.json({ ok: true });
+});
+
+// ---------- exports (CSV for Excel or Google Sheets) ----------
+const csvCell = (v) => {
+  if (v == null) return '';
+  let s = v instanceof Date ? v.toISOString() : typeof v === 'object' ? JSON.stringify(v) : String(v);
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`; // stops spreadsheets from running a cell as a formula
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
+const EXPORTS = {
+  orders: `SELECT o.id, o.created_at, o.paid_at, o.status, o.kind, u.name, u.email, p.name AS program, o.account_size, o.list_price, o.discount, o.amount, o.coupon_code, o.provider, o.pay_currency, o.account_id
+           FROM orders o JOIN users u ON u.id=o.user_id LEFT JOIN programs p ON p.id=o.program_id ORDER BY o.id DESC`,
+  payouts: `SELECT p.id, p.created_at, p.processed_at, p.status, u.name, u.email, a.login AS account, p.gross_profit, p.split_pct, p.amount, p.network, p.wallet_address, p.tx_hash, p.admin_note
+            FROM payouts p JOIN users u ON u.id=p.user_id JOIN accounts a ON a.id=p.account_id ORDER BY p.id DESC`,
+  accounts: `SELECT a.id, a.login, a.created_at, u.name, u.email, a.program_name, a.account_size, a.phase, a.status, a.balance, a.equity, a.trading_days, a.funded_at, a.failed_at, a.fail_reason
+             FROM accounts a JOIN users u ON u.id=a.user_id ORDER BY a.id DESC`,
+  users: `SELECT u.id, u.created_at, u.name, u.email, u.country, u.role, u.status, u.last_login_at,
+            (SELECT count(*) FROM accounts a WHERE a.user_id=u.id) AS accounts,
+            (SELECT COALESCE(sum(amount),0) FROM orders o WHERE o.user_id=u.id AND o.status='paid') AS spent
+          FROM users u ORDER BY u.id DESC`,
+};
+r.get('/export/:kind', async (req, res) => {
+  const sql = EXPORTS[req.params.kind];
+  if (!sql) throw notFound();
+  const rows = await many(sql);
+  const cols = rows.length ? Object.keys(rows[0]) : [];
+  const out = [cols.join(','), ...rows.map((row) => cols.map((c) => csvCell(row[c])).join(','))].join('\r\n');
+  res.setHeader('content-type', 'text/csv; charset=utf-8');
+  res.setHeader('content-disposition', `attachment; filename="my-block-trade-${req.params.kind}-${new Date().toISOString().slice(0, 10)}.csv"`);
+  res.send('\ufeff' + out);
+});
+
+// ---------- telegram ----------
+r.get('/telegram', (_req, res) => res.json({ ready: telegramReady(), events: TELEGRAM_EVENTS }));
+r.post('/telegram/test', async (req, res) => {
+  if (!telegramReady()) throw bad('Add the TELEGRAM_BOT_TOKEN variable on Railway first');
+  const out = await telegram('test', `👋 Test from the My Block Trade dashboard, sent by ${req.user.email}. Alerts are working.`);
+  if (!out.sent) throw bad(out.errors?.length ? `Telegram said: ${out.errors.join('; ')}` : out.reason === 'no_chats' ? 'Add at least one chat ID and save first' : `Not sent (${out.reason})`);
+  res.json({ sent: out.sent });
+});
+
 // ---------- coupons ----------
 r.get('/coupons', async (_req, res) => res.json({ coupons: await many('SELECT * FROM coupons ORDER BY id DESC') }));
 r.post('/coupons', async (req, res) => {
@@ -438,6 +606,8 @@ r.put('/settings', async (req, res) => {
     if (k in patch) patch[k] = Number(patch[k]) || 0;
   }
   if ('auto_fund' in patch) patch.auto_fund = !!patch.auto_fund;
+  if ('telegram_chat_ids' in patch) patch.telegram_chat_ids = String(patch.telegram_chat_ids || '').split(/[\s,]+/).filter((x) => /^-?\d{3,20}$|^@[A-Za-z0-9_]{4,40}$/.test(x)).join(', ');
+  if ('telegram_events' in patch) patch.telegram_events = Object.fromEntries(Object.keys(TELEGRAM_EVENTS).map((k) => [k, !!(patch.telegram_events || {})[k]]));
   const s = await saveSettings(patch);
   await engine.reloadSettings();
   res.json({ settings: s });

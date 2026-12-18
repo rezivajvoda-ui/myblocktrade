@@ -30,6 +30,7 @@ r.post('/register', limiter, async (req, res) => {
     `INSERT INTO users (email, password_hash, name, country, referral_code, referred_by, last_login_at) VALUES ($1,$2,$3,$4,$5,$6,now()) RETURNING *`,
     [em, hash, String(name).trim().slice(0, 80), country ? String(country).slice(0, 60) : null, code, referredBy],
   );
+  await logSignIn(req, user.id);
   setSession(res, user);
   res.json({ user: publicUser(user) });
 });
@@ -40,11 +41,17 @@ r.post('/login', limiter, async (req, res) => {
   if (!u || !(await bcrypt.compare(String(password || ''), u.password_hash))) throw new HttpError(401, 'Wrong email or password');
   if (u.status !== 'active') throw new HttpError(403, 'This account is suspended — contact support');
   await q('UPDATE users SET last_login_at=now() WHERE id=$1', [u.id]);
+  await logSignIn(req, u.id);
   setSession(res, u);
   res.json({ user: publicUser(u) });
 });
 
 // one-time password links made by an admin (invites and resets)
+async function logSignIn(req, userId) {
+  const ip = String(req.get('cf-connecting-ip') || req.ip || '').slice(0, 64);
+  await q('INSERT INTO user_logins (user_id, ip, user_agent) VALUES ($1,$2,$3)', [userId, ip, String(req.get('user-agent') || '').slice(0, 300)]).catch(() => {});
+}
+
 const LINK_GONE = 'This link has expired or was already used. Ask an admin for a new one.';
 r.get('/password-link', limiter, async (req, res) => {
   const t = await findUserToken(String(req.query.token || ''));
@@ -58,6 +65,7 @@ r.post('/password-link', limiter, async (req, res) => {
   if (!t || !(await useUserToken(t.id))) throw bad(LINK_GONE);
   const u = await one('UPDATE users SET password_hash=$2, last_login_at=now() WHERE id=$1 RETURNING *', [t.user_id, await bcrypt.hash(String(password), 10)]);
   if (u.status !== 'active') throw new HttpError(403, 'This account is suspended — contact support');
+  await logSignIn(req, u.id);
   setSession(res, u);
   res.json({ user: publicUser(u) });
 });

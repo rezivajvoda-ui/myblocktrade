@@ -2,6 +2,7 @@
 import crypto from 'node:crypto';
 import { one, tx, getSettings } from './db.js';
 import { engine } from './engine/engine.js';
+import { alert } from './notify.js';
 import { bad, notFound } from './util.js';
 import * as nowpayments from './payments/nowpayments.js';
 
@@ -152,6 +153,13 @@ export async function markOrderPaid(orderId, { provider, payCurrency = null } = 
     return { order, accountId, fundAfter };
   });
 
+  if (!result.already) {
+    const o = result.order;
+    one(`SELECT u.name, p.name AS program FROM users u LEFT JOIN programs p ON p.id=$2 WHERE u.id=$1`, [o.user_id, o.program_id]).then((x) => {
+      const what = o.kind === 'pass_fee' ? 'activation fee' : `${x?.program || 'challenge'} $${Number(o.account_size).toLocaleString('en-US')}`;
+      if (o.kind !== 'grant') alert('order_paid', `💰 Order paid: ${x?.name || 'A trader'} bought ${what} for $${Number(o.amount).toFixed(2)}${payCurrency ? ` (${String(payCurrency).toUpperCase()})` : ''}.`);
+    }).catch(() => {});
+  }
   if (!result.already && result.accountId) {
     if (result.fundAfter) await engine.fundAccount(result.accountId);
     else {

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowUpRight, ArrowDownRight, Minus, UserPlus, ShoppingCart, BadgeCheck, Hourglass, ShieldCheck, CircleX, Banknote,
-  CandlestickChart, TriangleAlert, Table2, ChartColumn,
+  CandlestickChart, TriangleAlert, Table2, ChartColumn, ShieldAlert, CircleCheck,
 } from 'lucide-react';
 import { get } from '../../lib/api.js';
 import { money } from '../../lib/format.js';
@@ -137,6 +137,9 @@ export default function Overview() {
   const pending = counts ? counts.payouts : po.pending;
   const pendingAmt = counts ? counts.payouts_amount : po.pending_amount;
   const period = `last ${days} days`;
+  const fm = d.firm;
+  const ratio = fm.payout_ratio;
+  const ratioTone = ratio == null ? ['flat', ''] : ratio <= 0.4 ? ['good', 'Healthy'] : ratio <= 0.7 ? ['warning', 'Watch this'] : ['critical', 'Too high'];
 
   const daily = d.daily.map((x) => ({ key: x.day, label: dayLabel(x.day), value: n(x.revenue), orders: x.orders }));
   const coins = d.byCoin.map((c) => ({ label: c.coin, value: n(c.revenue), orders: c.orders }));
@@ -216,6 +219,36 @@ export default function Overview() {
             </Card>
           </div>
 
+          {/* ---------------- profit ---------------- */}
+          <h2 className="band-title">Profit</h2>
+          <div className="tiles">
+            <Tile label={`Net profit, ${period}`} value={money(fm.net, 0)} sub="Sales minus payouts and affiliate commissions">
+              <Delta now={fm.net} prev={fm.prev_net} days={days} />
+            </Tile>
+            <Tile label="Payout ratio" value={fm.payout_ratio == null ? '—' : `${Math.round(fm.payout_ratio * 100)}%`} sub="Paid to traders, out of every $100 of sales">
+              {fm.payout_ratio != null && <span className={`ratio ratio-${ratioTone[0]}`}>{ratioTone[0] === 'good' ? <CircleCheck size={14} aria-hidden="true" /> : <TriangleAlert size={14} aria-hidden="true" />}{ratioTone[1]}</span>}
+            </Tile>
+            <Tile label={`Paid to traders, ${period}`} value={money(fm.payouts, 0)} to="/dashboard/payouts" />
+            <Tile label={`Affiliate commissions, ${period}`} value={money(fm.commissions, 0)} to="/dashboard/affiliates" />
+          </div>
+          <Card title="By month" sub="Last 6 months, by the day money came in or went out">
+            <div className="mini-table-wrap">
+              <table className="table mini">
+                <thead><tr><th>Month</th><th className="right">Sales</th><th className="right">Payouts</th><th className="right">Commissions</th><th className="right">Net profit</th><th className="right">Payout ratio</th></tr></thead>
+                <tbody>{fm.months.map((m) => (
+                  <tr key={m.month}>
+                    <td>{new Date(`${m.month}-01T00:00:00Z`).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })}</td>
+                    <td className="right num">{money(m.revenue, 0)}</td>
+                    <td className="right num">{money(m.payouts, 0)}</td>
+                    <td className="right num">{money(m.commissions, 0)}</td>
+                    <td className={`right num ${m.net < 0 ? 'down' : ''}`}><b>{money(m.net, 0)}</b></td>
+                    <td className="right num">{Number(m.revenue) > 0 ? `${Math.round((Number(m.payouts) / Number(m.revenue)) * 100)}%` : '—'}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+          </Card>
+
           {/* ---------------- traders ---------------- */}
           <h2 className="band-title">Traders</h2>
           <div className="tiles">
@@ -249,7 +282,7 @@ export default function Overview() {
             <Tile label="Profit owed right now" value={money(lv.profitOwed, 0)} sub="Traders’ share if every funded account withdrew today" />
             <Tile label="Affiliate commissions due" value={money(po.commissions_pending, 0)} to="/dashboard/affiliates" />
           </div>
-          <div className="ov-row r-risk">
+          <div className="ov-row r-1">
             <Card title="Close to a loss limit" sub="Active accounts with under 35% of their loss allowance left, live">
               {lv.near.length ? (
                 <div className="mini-table-wrap">
@@ -268,6 +301,20 @@ export default function Overview() {
                   </table>
                 </div>
               ) : <p className="dash-empty">No account is close to a loss limit right now.</p>}
+            </Card>
+          </div>
+          <div className="ov-row r-2">
+            <Card title="Risk flags" sub="Possible multi-accounting, hedging and one-trade profits" action={<Link className="icon-toggle" to="/dashboard/risk">See all</Link>}>
+              {d.flags.total ? (
+                <ul className="flag-mini">
+                  {d.flags.top.map((f, i) => (
+                    <li key={i}>
+                      <span className={`feed-icon ${f.severity === 'high' ? 't-bad' : 't-attention'}`}><ShieldAlert size={14} aria-hidden="true" /></span>
+                      <span><b>{f.name}</b>: {f.message.charAt(0).toLowerCase() + f.message.slice(1)}<small>{f.account_id ? <Link to={`/dashboard/accounts/${f.account_id}`}>Open the account</Link> : <Link to={`/dashboard/users/${f.user_id}`}>Open the trader</Link>}</small></span>
+                    </li>
+                  ))}
+                </ul>
+              ) : <p className="dash-empty">No risk flags right now.</p>}
             </Card>
             <Card title="Open exposure" sub={`${count(lv.openPositions)} open position${lv.openPositions === 1 ? '' : 's'}, at live prices`}>
               <p className="exposure">{compactMoney(lv.exposure)}<span>total position size</span></p>
