@@ -6,6 +6,7 @@ export const TELEGRAM_EVENTS = {
   order_paid: 'A challenge or activation fee is paid',
   passed: 'A trader passes and needs review or a fee',
   payout_requested: 'A trader asks for a payout',
+  kyc: 'A trader sends ID for checking',
   failed: 'An account hits a loss limit',
 };
 

@@ -47,6 +47,7 @@ function GrantModal({ onClose, onDone }) {
 }
 
 export function AdminAccounts() {
+  const isAdmin = useApp().user?.role === 'admin';
   const initial = new URLSearchParams(window.location.search).get('status') || '';
   const [status, setStatus] = useState(initial);
   const [search, setSearch] = useState('');
@@ -59,7 +60,7 @@ export function AdminAccounts() {
   useEffect(() => { const t = setTimeout(load, 200); return () => clearTimeout(t); }, [load]);
   return (
     <>
-      <div className="page-title"><div><h1>Accounts</h1><p>Every challenge and funded account.</p></div><div className="row"><ExportButton kind="accounts" /><button className="btn btn-primary" onClick={() => setGrant(true)}>Give a free account</button></div></div>
+      <div className="page-title"><div><h1>Accounts</h1><p>Every challenge and funded account.</p></div><div className="row"><ExportButton kind="accounts" />{isAdmin && <button className="btn btn-primary" onClick={() => setGrant(true)}>Give a free account</button>}</div></div>
       <div className="spread" style={{ marginBottom: 14, flexWrap: 'wrap' }}>
         <div className="seg">{ACC_FILTERS.map(([k, l]) => <button key={k} aria-pressed={status === k} onClick={() => setStatus(k)}>{l}</button>)}</div>
         <input className="input" style={{ maxWidth: 280 }} placeholder="Search login, email or name" value={search} onChange={(e) => setSearch(e.target.value)} />
@@ -95,6 +96,7 @@ export function AdminAccounts() {
 }
 
 export function AdminAccountDetail() {
+  const isAdmin = useApp().user?.role === 'admin';
   const { id } = useParams();
   const { toast } = useApp();
   const [d, load] = useLoad(`/admin/accounts/${id}`);
@@ -142,9 +144,9 @@ export function AdminAccountDetail() {
         </div>
         <div className="row">
           {a.status === 'review' && <button className="btn btn-primary" onClick={approve}>Approve and fund</button>}
-          <button className="btn btn-ghost" onClick={() => setToolOpen('retry')}>Free retry</button>
-          <button className="btn btn-ghost" onClick={() => setToolOpen('reset')}>Reset</button>
-          {a.status === 'active' && <button className="btn btn-ghost" onClick={() => setToolOpen('adjust')}>Adjust balance</button>}
+          {isAdmin && <button className="btn btn-ghost" onClick={() => setToolOpen('retry')}>Free retry</button>}
+          {isAdmin && <button className="btn btn-ghost" onClick={() => setToolOpen('reset')}>Reset</button>}
+          {isAdmin && a.status === 'active' && <button className="btn btn-ghost" onClick={() => setToolOpen('adjust')}>Adjust balance</button>}
           {a.status !== 'failed' && <button className="btn btn-danger" onClick={() => setFailOpen(true)}>Close account</button>}
         </div>
       </div>
@@ -322,6 +324,7 @@ export function AdminPayouts() {
 
 // ---------------- orders ----------------
 export function AdminOrders() {
+  const isAdmin = useApp().user?.role === 'admin';
   const { toast } = useApp();
   const [status, setStatus] = useState('');
   const [d, setD] = useState(null);
@@ -352,7 +355,7 @@ export function AdminOrders() {
                   <td>{o.coupon_code || '—'}</td>
                   <td className="muted">{o.provider}{o.pay_currency ? `, ${o.pay_currency}` : ''}</td>
                   <td><Badge tone={{ paid: 'ok', pending: 'warn', expired: 'bad', failed: 'bad' }[o.status]}>{{ paid: 'Paid', pending: 'Pending', expired: 'Expired', failed: 'Failed', cancelled: 'Cancelled' }[o.status]}</Badge></td>
-                  <td className="right nowrap">{o.status === 'pending' && <><button className="btn btn-ghost btn-sm" onClick={() => markPaid(o)}>Mark paid</button> <button className="btn btn-quiet btn-sm" onClick={() => cancel(o)}>Cancel</button></>}</td>
+                  <td className="right nowrap">{o.status === 'pending' && <>{isAdmin && <button className="btn btn-ghost btn-sm" onClick={() => markPaid(o)}>Mark paid</button>} <button className="btn btn-quiet btn-sm" onClick={() => cancel(o)}>Cancel</button></>}</td>
                 </tr>
               ))}</tbody>
             </table>
@@ -492,7 +495,7 @@ function LinkBox({ link, note }) {
 }
 
 function AddAdminModal({ onClose, onDone }) {
-  const [form, setForm] = useState({ email: '', name: '' });
+  const [form, setForm] = useState({ email: '', name: '', role: 'manager' });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [out, setOut] = useState(null);
@@ -502,26 +505,32 @@ function AddAdminModal({ onClose, onDone }) {
     try { const r = await post('/admin/admins', form); setOut(r); onDone(); } catch (e2) { setErr(e2.message); } finally { setBusy(false); }
   }
   return (
-    <Modal title="Add an admin" onClose={onClose}>
+    <Modal title="Add a team member" onClose={onClose}>
       {!out ? (
         <form onSubmit={submit}>
-          <p className="muted" style={{ marginTop: 0 }}>Admins can open the managers’ dashboard and change everything in it.</p>
+          <fieldset className="role-pick">
+            <legend>What can they do?</legend>
+            <label className={form.role === 'manager' ? 'on' : ''}><input type="radio" name="role" value="manager" checked={form.role === 'manager'} onChange={() => setForm({ ...form, role: 'manager' })} />
+              <span><b>Manager</b><span>Reviews accounts, payouts and ID checks, and sees all the numbers. Can’t change prices, rules, settings or team members, or give free accounts.</span></span></label>
+            <label className={form.role === 'admin' ? 'on' : ''}><input type="radio" name="role" value="admin" checked={form.role === 'admin'} onChange={() => setForm({ ...form, role: 'admin' })} />
+              <span><b>Admin</b><span>Full access to everything, including settings and team members.</span></span></label>
+          </fieldset>
           <Field label="Email"><input className="input" type="email" required autoFocus value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></Field>
           <Field label="Name" hint="Only used if this email doesn’t have an account yet"><input className="input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
           {err && <p className="error-text" role="alert">{err}</p>}
           <div className="row" style={{ justifyContent: 'flex-end' }}>
             <button type="button" className="btn btn-quiet" onClick={onClose}>Cancel</button>
-            <button className="btn btn-primary" disabled={busy}>{busy ? 'Adding…' : 'Add admin'}</button>
+            <button className="btn btn-primary" disabled={busy}>{busy ? 'Adding…' : `Add ${form.role}`}</button>
           </div>
         </form>
       ) : out.existing ? (
         <>
-          <p><b>{out.user.email}</b> is now an admin. They log in with their own password and open myblocktrade.com/dashboard.</p>
+          <p><b>{out.user.email}</b> is now {out.user.role === 'manager' ? 'a manager' : 'an admin'}. They log in with their own password and open myblocktrade.com/dashboard.</p>
           <div className="row" style={{ justifyContent: 'flex-end' }}><button className="btn btn-primary" onClick={onClose}>Done</button></div>
         </>
       ) : (
         <>
-          <p>An admin account for <b>{out.user.email}</b> is ready. Send them this link so they can choose their own password and get in.</p>
+          <p>{out.user.role === 'manager' ? 'A manager' : 'An admin'} account for <b>{out.user.email}</b> is ready. Send them this link so they can choose their own password and get in.</p>
           <LinkBox link={out.link} note={`It works once and expires in ${out.expires}. Send it privately, for example by WhatsApp. Anyone with the link can set the password.`} />
           <div className="row" style={{ justifyContent: 'flex-end', marginTop: 16 }}><button className="btn btn-primary" onClick={onClose}>Done</button></div>
         </>
@@ -532,6 +541,7 @@ function AddAdminModal({ onClose, onDone }) {
 
 export function AdminUsers() {
   const { toast, user: me } = useApp();
+  const isAdmin = me?.role === 'admin';
   const [search, setSearch] = useState('');
   const [d, setD] = useState(null);
   const load = useCallback(() => get(`/admin/users${search ? `?search=${encodeURIComponent(search)}` : ''}`).then(setD).catch(() => setD({ users: [] })), [search]);
@@ -547,10 +557,10 @@ export function AdminUsers() {
   return (
     <>
       <div className="page-title"><div><h1>Users</h1></div>
-        <div className="row">
-          <input className="input" style={{ maxWidth: 280 }} placeholder="Search name or email" aria-label="Search users" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <div className="row" style={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+          <input className="input" style={{ width: 260, flex: '0 1 260px' }} placeholder="Search name or email" aria-label="Search users" value={search} onChange={(e) => setSearch(e.target.value)} />
           <ExportButton kind="users" />
-          <button type="button" className="btn btn-primary" onClick={() => setAdding(true)}>Add an admin</button>
+          {isAdmin && <button type="button" className="btn btn-primary" onClick={() => setAdding(true)}>Add a team member</button>}
         </div>
       </div>
       {adding && <AddAdminModal onClose={() => setAdding(false)} onDone={load} />}
@@ -568,17 +578,20 @@ export function AdminUsers() {
               <thead><tr><th>Name</th><th>Email</th><th>Country</th><th className="right">Accounts</th><th className="right">Spent</th><th>Referred by</th><th>Joined</th><th>Role</th><th /></tr></thead>
               <tbody>{d.users.map((u) => (
                 <tr key={u.id}>
-                  <td><Link to={`/dashboard/users/${u.id}`}><b>{u.name}</b></Link>{u.status === 'banned' && <> <Badge tone="bad">Suspended</Badge></>}</td>
+                  <td className="nowrap"><Link to={`/dashboard/users/${u.id}`}><b>{u.name}</b></Link>{u.status === 'banned' && <> <Badge tone="bad">Suspended</Badge></>}</td>
                   <td>{u.email}</td>
                   <td className="muted">{u.country || '—'}</td>
                   <td className="right">{u.accounts}</td>
                   <td className="right">{money(u.spent)}</td>
                   <td className="muted">{u.referred_by_email || '—'}</td>
                   <td className="nowrap">{date(u.created_at)}</td>
-                  <td>{u.role === 'admin' ? <Badge tone="warn">Admin</Badge> : 'Trader'}</td>
+                  <td>{isAdmin && u.id !== me.id ? (
+                    <select className="input input-sm" style={{ width: 'auto' }} aria-label={`Role for ${u.name}`} value={u.role} onChange={(e) => update(u, { role: e.target.value })}>
+                      <option value="trader">Trader</option><option value="manager">Manager</option><option value="admin">Admin</option>
+                    </select>
+                  ) : u.role === 'admin' ? <Badge tone="warn">Admin</Badge> : u.role === 'manager' ? <Badge tone="warn">Manager</Badge> : 'Trader'}</td>
                   <td className="right nowrap">
-                    {u.id !== me.id && <>
-                      <button className="btn btn-quiet btn-sm" onClick={() => update(u, { role: u.role === 'admin' ? 'trader' : 'admin' })}>{u.role === 'admin' ? 'Remove admin' : 'Make admin'}</button>
+                    {u.id !== me.id && (isAdmin || u.role === 'trader') && <>
                       <button className="btn btn-quiet btn-sm" onClick={() => update(u, { status: u.status === 'banned' ? 'active' : 'banned' })}>{u.status === 'banned' ? 'Reactivate' : 'Suspend'}</button>
                       <button className="btn btn-quiet btn-sm" onClick={() => passwordLink(u)}>Password link</button>
                     </>}
@@ -633,6 +646,7 @@ export function AdminCoupons() {
 
 // ---------------- affiliates ----------------
 export function AdminCommissions() {
+  const isAdmin = useApp().user?.role === 'admin';
   const { toast } = useApp();
   const [d, load] = useLoad('/admin/commissions');
   async function paid(c) {
@@ -654,7 +668,7 @@ export function AdminCommissions() {
                   <td className="right"><b>{money(c.amount)}</b></td>
                   <td className="muted" style={{ fontSize: '.8rem', maxWidth: 220, wordBreak: 'break-all' }}>{c.payout_wallet ? `${c.payout_network} ${c.payout_wallet}` : 'No wallet saved yet'}</td>
                   <td><Badge tone={c.status === 'paid' ? 'ok' : 'warn'}>{c.status === 'paid' ? 'Paid' : 'Pending'}</Badge></td>
-                  <td className="right">{c.status === 'pending' && <button className="btn btn-ghost btn-sm" onClick={() => paid(c)}>Mark paid</button>}</td>
+                  <td className="right">{c.status === 'pending' && isAdmin && <button className="btn btn-ghost btn-sm" onClick={() => paid(c)}>Mark paid</button>}</td>
                 </tr>
               ))}</tbody>
             </table>
@@ -670,7 +684,7 @@ const SETTING_FIELDS = [
   ['Brand', [['brand_name', 'Brand name'], ['company_name', 'Legal company name'], ['company_address', 'Company address (shown in the footer)'], ['support_email', 'Support email'], ['announcement', 'Announcement bar (leave empty to hide)']]],
   ['Social links', [['telegram_url', 'Telegram URL'], ['discord_url', 'Discord URL'], ['x_url', 'X URL']]],
   ['Trading', [['symbols', 'Tradable pairs (Binance USDT symbols, comma separated)', 'textarea'], ['commission_pct', 'Commission per side, % of trade size', 'number'], ['spread_bps', 'Extra spread on top of Binance, in basis points', 'number'], ['min_notional', 'Minimum trade size, USDT', 'number'], ['day_reset_utc_hour', 'Trading day starts at (UTC hour)', 'number']]],
-  ['Payouts and affiliates', [['first_payout_after_days', 'Days from funding to first payout', 'number'], ['payout_interval_days', 'Days between payouts', 'number'], ['min_payout', 'Minimum payout, USD', 'number'], ['payout_networks', 'Payout networks (comma separated)'], ['affiliate_pct', 'Affiliate commission, % of order', 'number'], ['auto_fund', 'Fund passed accounts automatically, without review', 'checkbox']]],
+  ['Payouts and affiliates', [['first_payout_after_days', 'Days from funding to first payout', 'number'], ['payout_interval_days', 'Days between payouts', 'number'], ['min_payout', 'Minimum payout, USD', 'number'], ['payout_networks', 'Payout networks (comma separated)'], ['affiliate_pct', 'Affiliate commission, % of order', 'number'], ['auto_fund', 'Fund passed accounts automatically, without review', 'checkbox'], ['require_kyc_for_payouts', 'Ask for an ID check before the first payout', 'checkbox']]],
 ];
 
 function TelegramSettings({ s, setS }) {

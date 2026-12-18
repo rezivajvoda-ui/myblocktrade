@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { many, one, getSettings } from '../db.js';
+import { many, one, q, getSettings } from '../db.js';
 import { priceFeed } from '../engine/prices.js';
 import { engine } from '../engine/engine.js';
 import { maskName } from '../util.js';
@@ -14,6 +14,16 @@ r.get('/config', async (_req, res) => {
   const s = await getSettings();
   const pub = Object.fromEntries(PUBLIC_SETTING_KEYS.map((k) => [k, s[k]]));
   res.json({ settings: pub, paymentsMode: PAYMENTS_MODE(), priceFeed: priceFeed.mode });
+});
+
+// anonymous visit counter for the growth funnel
+r.post('/track', async (req, res) => {
+  const { visitor, path, source } = req.body || {};
+  if (typeof visitor === 'string' && /^[A-Za-z0-9_-]{8,40}$/.test(visitor) && typeof path === 'string' && path.startsWith('/') && !path.startsWith('/dashboard') && !path.startsWith('/app')) {
+    const src = String(source || 'direct').toLowerCase().replace(/[^a-z0-9._-]/g, '').slice(0, 60) || 'direct';
+    await q('INSERT INTO page_views (visitor, path, source) VALUES ($1,$2,$3)', [visitor, path.slice(0, 200), src]).catch(() => {});
+  }
+  res.status(204).end();
 });
 
 r.get('/programs', async (_req, res) => {

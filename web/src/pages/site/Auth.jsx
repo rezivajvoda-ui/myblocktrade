@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { get, post } from '../../lib/api.js';
+import { visitorInfo } from '../../lib/track.js';
 import { useApp } from '../../lib/store.jsx';
 import { reconnectSocket } from '../../lib/socket.js';
 import { Field } from '../../components/ui.jsx';
@@ -66,7 +67,7 @@ export function Register() {
     if (!agree) return setErr('Please accept the terms to continue');
     setErr(''); setBusy(true);
     try {
-      const { user } = await post('/auth/register', form);
+      const { user } = await post('/auth/register', { ...form, ...visitorInfo() });
       setUser(user);
       reconnectSocket();
       nav(safeNext(sp.get('next')));
@@ -123,7 +124,7 @@ export function SetPassword() {
       const { user } = await post('/auth/password-link', { token, password: form.password });
       setUser(user);
       reconnectSocket();
-      nav(user.role === 'admin' ? '/dashboard' : '/app');
+      nav(['admin', 'manager'].includes(user.role) ? '/dashboard' : '/app');
     } catch (e2) {
       setErr(e2.message);
     } finally {

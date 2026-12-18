@@ -4,7 +4,7 @@ import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-route
 import '@fontsource-variable/hanken-grotesk/wght.css';
 import '@fontsource-variable/hanken-grotesk/wght-italic.css';
 import './styles.css';
-import { AppProvider } from './lib/store.jsx';
+import { AppProvider, useApp } from './lib/store.jsx';
 import SiteLayout from './pages/site/SiteLayout.jsx';
 import Home from './pages/site/Home.jsx';
 import Leaderboard from './pages/site/Leaderboard.jsx';
@@ -25,6 +25,8 @@ const DashPages = {
   Risk: lazy(() => import('./pages/dashboard/Pages.jsx').then((m) => ({ default: m.RiskPage }))),
   Audit: lazy(() => import('./pages/dashboard/Pages.jsx').then((m) => ({ default: m.AuditPage }))),
   Profile: lazy(() => import('./pages/dashboard/Pages.jsx').then((m) => ({ default: m.UserProfile }))),
+  Kyc: lazy(() => import('./pages/dashboard/Pages.jsx').then((m) => ({ default: m.KycPage }))),
+  Growth: lazy(() => import('./pages/dashboard/Growth.jsx')),
 };
 const Admin = {
   Accounts: lazy(() => import('./pages/admin/Admin.jsx').then((m) => ({ default: m.AdminAccounts }))),
@@ -37,6 +39,13 @@ const Admin = {
   Commissions: lazy(() => import('./pages/admin/Admin.jsx').then((m) => ({ default: m.AdminCommissions }))),
   Settings: lazy(() => import('./pages/admin/Admin.jsx').then((m) => ({ default: m.AdminSettings }))),
 };
+
+// pages only admins can change; managers see a short note instead
+function AdminOnly({ children }) {
+  const { user } = useApp();
+  if (user?.role === 'admin') return children;
+  return <Empty title="Only admins can open this page">Prices, rules, coupons and settings are changed by an admin. Ask one if something here needs to change.</Empty>;
+}
 
 // the old admin panel moved to /dashboard: keep old links and bookmarks working
 function AdminMoved() {
@@ -90,14 +99,16 @@ function App() {
           <Route path="accounts/:id" element={S(<Admin.AccountDetail />)} />
           <Route path="payouts" element={S(<Admin.Payouts />)} />
           <Route path="orders" element={S(<Admin.Orders />)} />
-          <Route path="programs" element={S(<Admin.Programs />)} />
+          <Route path="programs" element={<AdminOnly>{S(<Admin.Programs />)}</AdminOnly>} />
           <Route path="users" element={S(<Admin.Users />)} />
           <Route path="users/:id" element={S(<DashPages.Profile />)} />
           <Route path="risk" element={S(<DashPages.Risk />)} />
           <Route path="activity" element={S(<DashPages.Audit />)} />
-          <Route path="coupons" element={S(<Admin.Coupons />)} />
+          <Route path="coupons" element={<AdminOnly>{S(<Admin.Coupons />)}</AdminOnly>} />
+          <Route path="kyc" element={S(<DashPages.Kyc />)} />
+          <Route path="growth" element={S(<DashPages.Growth />)} />
           <Route path="affiliates" element={S(<Admin.Commissions />)} />
-          <Route path="settings" element={S(<Admin.Settings />)} />
+          <Route path="settings" element={<AdminOnly>{S(<Admin.Settings />)}</AdminOnly>} />
         </Route>
         <Route path="admin/*" element={<AdminMoved />} />
         <Route path="*" element={<SiteLayout />}>

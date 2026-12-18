@@ -12,7 +12,7 @@ const visitor = (req) => ipKeyGenerator(String(req.get('cf-connecting-ip') || re
 const limiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 30, standardHeaders: 'draft-7', legacyHeaders: false, keyGenerator: visitor, message: { error: 'Too many attempts — try again in a few minutes' } });
 
 r.post('/register', limiter, async (req, res) => {
-  const { name, email, password, country, ref } = req.body || {};
+  const { name, email, password, country, ref, visitor, source } = req.body || {};
   const em = String(email || '').trim().toLowerCase();
   if (!name || String(name).trim().length < 2) throw bad('Enter your full name');
   if (!isEmail(em)) throw bad('Enter a valid email');
@@ -27,8 +27,10 @@ r.post('/register', limiter, async (req, res) => {
   let code = randomCode(8);
   while (await one('SELECT 1 FROM users WHERE referral_code=$1', [code])) code = randomCode(8);
   const user = await one(
-    `INSERT INTO users (email, password_hash, name, country, referral_code, referred_by, last_login_at) VALUES ($1,$2,$3,$4,$5,$6,now()) RETURNING *`,
-    [em, hash, String(name).trim().slice(0, 80), country ? String(country).slice(0, 60) : null, code, referredBy],
+    `INSERT INTO users (email, password_hash, name, country, referral_code, referred_by, last_login_at, visitor_id, signup_source) VALUES ($1,$2,$3,$4,$5,$6,now(),$7,$8) RETURNING *`,
+    [em, hash, String(name).trim().slice(0, 80), country ? String(country).slice(0, 60) : null, code, referredBy,
+     /^[A-Za-z0-9_-]{8,40}$/.test(String(visitor || '')) ? String(visitor) : null,
+     String(source || '').toLowerCase().replace(/[^a-z0-9._-]/g, '').slice(0, 60) || (referredBy ? 'affiliate' : 'direct')],
   );
   await logSignIn(req, user.id);
   setSession(res, user);

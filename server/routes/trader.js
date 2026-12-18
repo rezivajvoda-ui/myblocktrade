@@ -1,5 +1,6 @@
 import { Router } from 'express';
-import { many, one, getSettings } from '../db.js';
+import { many, one, q, tx, getSettings } from '../db.js';
+import { alert } from '../notify.js';
 import { requireAuth } from '../auth.js';
 import { engine } from '../engine/engine.js';
 import { createCheckout, markOrderPaid, PAYMENTS_MODE } from '../services.js';
@@ -154,9 +155,45 @@ r.post('/orders/:id/simulate-payment', async (req, res) => {
 });
 
 // ---------- payouts ----------
+// ---------- ID check (KYC) ----------
+const DOC_TYPES = { passport: 'Passport', id_card: 'ID card', driving_licence: 'Driving licence' };
+function decodeImage(dataUrl, label) {
+  const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl || ''));
+  if (!m) throw bad(`${label}: upload a photo (JPG, PNG or WebP)`);
+  const buf = Buffer.from(m[2], 'base64');
+  if (buf.length < 10_000) throw bad(`${label}: the photo is too small or blurry`);
+  if (buf.length > 6_000_000) throw bad(`${label}: the photo is too large (max 6 MB)`);
+  return { mime: m[1], data: buf };
+}
+r.get('/kyc', async (req, res) => {
+  const u = await one('SELECT kyc_status, kyc_note, kyc_full_name, kyc_country, kyc_doc_type, kyc_submitted_at FROM users WHERE id=$1', [req.user.id]);
+  const s = await getSettings();
+  res.json({ ...u, required: !!s.require_kyc_for_payouts, docTypes: DOC_TYPES });
+});
+r.post('/kyc', async (req, res) => {
+  const { full_name, country, doc_type, front, back, selfie } = req.body || {};
+  const cur = await one('SELECT kyc_status FROM users WHERE id=$1', [req.user.id]);
+  if (cur.kyc_status === 'approved') throw bad('Your identity is already verified');
+  if (!full_name || String(full_name).trim().length < 3) throw bad('Enter your full name as it appears on the document');
+  if (!country || String(country).trim().length < 2) throw bad('Enter the country that issued the document');
+  if (!DOC_TYPES[doc_type]) throw bad('Choose the type of document');
+  const docs = [['front', decodeImage(front, 'Front of the document')], ['selfie', decodeImage(selfie, 'Selfie with the document')]];
+  if (doc_type !== 'passport') docs.push(['back', decodeImage(back, 'Back of the document')]);
+  await tx(async (c) => {
+    await c.query('DELETE FROM kyc_documents WHERE user_id=$1', [req.user.id]);
+    for (const [kind, d] of docs) {
+      await c.query('INSERT INTO kyc_documents (user_id, kind, mime, data, bytes) VALUES ($1,$2,$3,$4,$5)', [req.user.id, kind, d.mime, d.data, d.data.length]);
+    }
+    await c.query(`UPDATE users SET kyc_status='pending', kyc_note=NULL, kyc_full_name=$2, kyc_country=$3, kyc_doc_type=$4, kyc_submitted_at=now(), kyc_reviewed_at=NULL, kyc_reviewed_by=NULL WHERE id=$1`,
+      [req.user.id, String(full_name).trim().slice(0, 120), String(country).trim().slice(0, 60), doc_type]);
+  });
+  alert('kyc', `🪪 ID check: ${req.user.name} sent documents for review.`);
+  res.json({ ok: true, status: 'pending' });
+});
+
 r.get('/payouts', async (req, res) => {
   const payouts = await many(
-    `SELECT p.*, a.login, a.account_size FROM payouts p JOIN accounts a ON a.id=p.account_id WHERE p.user_id=$1 ORDER BY p.id DESC`,
+    `SELECT p.*, a.login, a.account_size, pr.name AS program_name FROM payouts p JOIN accounts a ON a.id=p.account_id LEFT JOIN programs pr ON pr.id=a.program_id WHERE p.user_id=$1 ORDER BY p.id DESC`,
     [req.user.id],
   );
   res.json({ payouts });

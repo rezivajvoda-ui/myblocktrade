@@ -536,6 +536,10 @@ class Engine extends EventEmitter {
       const acc = st.acc;
       const s = this.settings;
       if (acc.phase !== 'funded') throw bad('Payouts are only available on funded accounts');
+      if (s.require_kyc_for_payouts) {
+        const who = await one('SELECT kyc_status FROM users WHERE id=$1', [acc.user_id]);
+        if (who?.kyc_status !== 'approved') throw bad(who?.kyc_status === 'pending' ? 'Your ID check is being reviewed. You can request payouts once it’s approved.' : 'Verify your identity first: go to Profile, then Identity check. Payouts unlock once it’s approved.');
+      }
       if (st.positions.length) throw bad('Close all open positions before requesting a payout');
       if (!wallet_address || String(wallet_address).length < 20) throw bad('Enter a valid wallet address');
       if (!s.payout_networks.includes(network)) throw bad('Choose a supported payout network');

@@ -6,6 +6,7 @@ import { useLiveAccount, useStatusEvents } from '../../lib/socket.js';
 import { money, signedMoney, pct, price, qty, pair, phaseName, dateTime, date, plainPct, sizeLabel } from '../../lib/format.js';
 import { Bar, Badge, Empty, Loading, Modal, StatusBadge, Stat, Field } from '../../components/ui.jsx';
 import { BalanceChart, DailyPnlChart } from '../../components/Charts.jsx';
+import { downloadCertificate } from '../../lib/certificate.js';
 
 const lossTone = (used) => (used > 75 ? 'bad' : used > 45 ? 'warn' : '');
 const PAYOUT_LABEL = { requested: 'Requested', approved: 'Approved', paid: 'Paid', rejected: 'Declined' };
@@ -66,7 +67,7 @@ export function PayoutModal({ account, live, onClose, onDone }) {
 export default function AccountDetail() {
   const { id } = useParams();
   const nav = useNavigate();
-  const { toast } = useApp();
+  const { toast, user } = useApp();
   const [data, setData] = useState(null);
   const [err, setErr] = useState('');
   const [payoutOpen, setPayoutOpen] = useState(false);
@@ -133,6 +134,10 @@ export default function AccountDetail() {
         <div className="row">
           {active && <Link className="btn btn-primary" to={`/app/trade/${acc.id}`}>Open terminal</Link>}
           {active && isFunded && <button className="btn btn-ghost" disabled={!eligible || totalPnl <= 0 || v.positions.length > 0} onClick={() => setPayoutOpen(true)}>Request payout</button>}
+          {isFunded && <button type="button" className="btn btn-quiet" onClick={() => downloadCertificate({
+            kind: 'funded', name: user?.name || '', size: sizeLabel(size), program: acc.program_name, instant: acc.program_type === 'instant',
+            date: date(acc.funded_at || acc.phase_started_at || acc.created_at), ref: acc.login,
+          }, `my-block-trade-funded-${acc.login}.png`).catch(() => toast('Could not make the certificate', 'bad'))}>Funded certificate</button>}
         </div>
       </div>
 

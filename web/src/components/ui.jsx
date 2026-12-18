@@ -72,7 +72,7 @@ export function Empty({ title, children }) {
   );
 }
 
-export function Modal({ title, onClose, children }) {
+export function Modal({ title, onClose, children, wide }) {
   useEffect(() => {
     const f = (e) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', f);
@@ -80,7 +80,7 @@ export function Modal({ title, onClose, children }) {
   }, [onClose]);
   return (
     <div className="modal-back" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label={title}>
+      <div className={`modal ${wide ? 'modal-wide' : ''}`} role="dialog" aria-modal="true" aria-label={title}>
         <h3 className="h3">{title}</h3>
         {children}
       </div>

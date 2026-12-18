@@ -868,3 +868,40 @@ table.table { width: 100%; border-collapse: collapse; font-size: 0.88rem; font-v
 .table tr.row-on td { background: rgba(124,201,160,.06); }
 .risk-chip { display: inline-flex; align-items: center; gap: 4px; margin-top: 4px; font-size: .74rem; font-weight: 600; color: #eb6263; background: rgba(220,60,61,.12); border-radius: 999px; padding: 2px 8px; cursor: help; }
 @media (max-width: 900px) { .flag-explain { grid-template-columns: 1fr; } }
+
+/* ---------- batch 2: ID checks, team roles, certificates ---------- */
+.modal.modal-wide { width: min(880px, calc(100vw - 32px)); max-width: none; }
+.input-sm { padding: 0.4em 0.6em; font-size: 0.8rem; width: auto; display: inline-block; vertical-align: middle; margin-right: 6px; }
+.kyc-picks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 4px 0 18px; }
+.kyc-picks.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.kyc-pick { position: relative; display: flex; flex-direction: column; gap: 10px; border: 1px dashed var(--line-2, rgba(124,201,160,.3)); border-radius: 12px; padding: 12px; cursor: pointer; background: rgba(124,201,160,.03); transition: border-color .15s, background .15s; }
+.kyc-pick:hover, .kyc-pick:focus-within { border-color: #4FB386; background: rgba(124,201,160,.07); }
+.kyc-pick:focus-within { outline: 2px solid #4FB386; outline-offset: 2px; }
+.kyc-pick.has { border-style: solid; }
+.kyc-pick img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 8px; background: #000; }
+.kyc-pick-empty { display: grid; place-items: center; aspect-ratio: 4 / 3; border-radius: 8px; background: rgba(255,255,255,.03); font-size: 2rem; color: #7CC9A0; font-weight: 300; }
+.kyc-pick-text { display: flex; flex-direction: column; gap: 2px; font-size: .86rem; }
+.kyc-pick-text > span { color: var(--ink-2); font-size: .8rem; }
+.kyc-done { display: flex; align-items: center; gap: 8px; margin: 14px 0 0; color: var(--ink-1, #EAF5EF); }
+.kyc-done svg { color: #4FB386; flex: none; }
+.kyc-facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 0 0 14px; }
+.kyc-facts dt { color: var(--ink-2); font-size: .78rem; }
+.kyc-facts dd { margin: 2px 0 0; font-weight: 600; }
+.kyc-docs { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+.kyc-doc { display: flex; flex-direction: column; gap: 6px; padding: 0; border: 1px solid rgba(124,201,160,.18); border-radius: 10px; overflow: hidden; background: #000; color: var(--ink-2); font: inherit; font-size: .8rem; cursor: zoom-in; text-align: left; }
+.kyc-doc img { width: 100%; aspect-ratio: 4 / 3; object-fit: contain; background: #000; }
+.kyc-doc span { padding: 0 10px 8px; }
+.kyc-doc:focus-visible { outline: 2px solid #4FB386; outline-offset: 2px; }
+.kyc-zoom { position: fixed; inset: 0; z-index: 200; background: rgba(0,0,0,.92); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; cursor: zoom-out; }
+.kyc-zoom img { max-width: 100%; max-height: calc(100vh - 110px); object-fit: contain; border-radius: 6px; }
+.role-pick { border: 0; padding: 0; margin: 0 0 14px; display: grid; gap: 8px; }
+.role-pick legend { font-size: .86rem; color: var(--ink-2); margin-bottom: 8px; padding: 0; }
+.role-pick label { display: flex; gap: 10px; align-items: flex-start; padding: 12px; border: 1px solid rgba(124,201,160,.16); border-radius: 10px; cursor: pointer; }
+.role-pick label.on { border-color: #4FB386; background: rgba(79,179,134,.07); }
+.role-pick label input { margin-top: 3px; accent-color: #4FB386; }
+.role-pick label > span { display: flex; flex-direction: column; gap: 3px; }
+.role-pick label > span > span { color: var(--ink-2); font-size: .82rem; line-height: 1.45; }
+@media (max-width: 720px) {
+  .kyc-picks, .kyc-picks.three { grid-template-columns: 1fr; }
+  .kyc-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

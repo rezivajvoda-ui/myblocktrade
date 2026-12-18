@@ -96,7 +96,21 @@ async function price(call, s) {
   await setPrice('BTCUSDT', btc2.last * 1.02);
   await sleep(300);
   await t('POST', `/api/me/trade/${accId}/close-all`);
-  await t('POST', '/api/me/payouts', { account_id: accId, wallet_address: 'TXyz1234567890abcdefghijklmnopqrs', network: 'USDT (TRC20)' }).then(() => ok(false, 'early payout')).catch((e) => ok(/Next payout/.test(e.message), 'payout blocked before first payout date'));
+  // ID check comes first
+  const wallet = { account_id: accId, wallet_address: 'TXyz1234567890abcdefghijklmnopqrs', network: 'USDT (TRC20)' };
+  await t('POST', '/api/me/payouts', wallet).then(() => ok(false, 'payout without ID')).catch((e) => ok(/Verify your identity/.test(e.message), 'payout blocked until ID is verified'));
+  const photo = `data:image/jpeg;base64,${Buffer.from(Array.from({ length: 30000 }, (_, i) => (i * 7919) % 251)).toString('base64')}`;
+  await t('POST', '/api/me/kyc', { full_name: 'Test Trader', country: 'Spain', doc_type: 'id_card', front: photo, selfie: photo }).then(() => ok(false, 'id card without back')).catch((e) => ok(/Back of the document/.test(e.message), 'ID card needs the back photo'));
+  await t('POST', '/api/me/kyc', { full_name: 'Test Trader', country: 'Spain', doc_type: 'passport', front: 'data:text/html;base64,PGgxPg==', selfie: photo }).then(() => ok(false, 'html upload')).catch((e) => ok(/upload a photo/.test(e.message), 'non-image upload refused'));
+  await t('POST', '/api/me/kyc', { full_name: 'Test Trader', country: 'Spain', doc_type: 'passport', front: photo, selfie: photo });
+  ok((await t('GET', '/api/me/kyc')).kyc_status === 'pending', 'ID check sent and pending');
+  await t('POST', '/api/me/payouts', wallet).then(() => ok(false, 'payout while pending')).catch((e) => ok(/being reviewed/.test(e.message), 'payout blocked while ID is being checked'));
+  const meNow = await t('GET', '/api/auth/me');
+  const queue = await admin('GET', '/api/admin/kyc');
+  ok(queue.checks.some((c) => c.id === meNow.user.id && c.docs.includes('front') && c.docs.includes('selfie')), 'ID check is in the admin queue');
+  await admin('POST', `/api/admin/kyc/${meNow.user.id}/approve`);
+  ok((await t('GET', '/api/me/kyc')).kyc_status === 'approved', 'admin approved the ID check');
+  await t('POST', '/api/me/payouts', wallet).then(() => ok(false, 'early payout')).catch((e) => ok(/Next payout/.test(e.message), 'payout blocked before first payout date'));
   await admin('PUT', '/api/admin/settings', { first_payout_after_days: 0 });
   const pr = await t('POST', '/api/me/payouts', { account_id: accId, wallet_address: 'TXyz1234567890abcdefghijklmnopqrs', network: 'USDT (TRC20)' });
   ok(pr.payout.amount > 0 && Math.abs(pr.payout.amount - pr.payout.gross_profit * 0.8) < 0.02, `payout requested $${pr.payout.amount} (80% of ${Number(pr.payout.gross_profit).toFixed(2)})`);

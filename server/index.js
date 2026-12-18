@@ -30,6 +30,7 @@ app.use((req, res, next) => {
   next();
 });
 app.use(compression());
+app.use('/api/me/kyc', express.json({ limit: '25mb' })); // ID photos
 app.use(express.json({ limit: '200kb' }));
 app.use(cookieParser());
 app.use((req, res, next) => {
@@ -91,7 +92,7 @@ wss.on('connection', (ws, req) => {
     if (msg.t === 'sub' && ws.userId) {
       const acc = await one('SELECT id, user_id FROM accounts WHERE id=$1', [Number(msg.account)]);
       const u = await one('SELECT role FROM users WHERE id=$1', [ws.userId]);
-      if (acc && (acc.user_id === ws.userId || u?.role === 'admin')) {
+      if (acc && (acc.user_id === ws.userId || u?.role === 'admin' || u?.role === 'manager')) {
         ws.accountSub = acc.id;
         const view = await engine.getView(acc.id);
         if (view) send(ws, { t: 'account', d: view });

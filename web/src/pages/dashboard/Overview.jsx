@@ -136,6 +136,7 @@ export default function Overview() {
   const fee = counts ? counts.awaiting_fee : t.awaiting_fee;
   const pending = counts ? counts.payouts : po.pending;
   const pendingAmt = counts ? counts.payouts_amount : po.pending_amount;
+  const kyc = counts?.kyc || 0;
   const period = `last ${days} days`;
   const fm = d.firm;
   const ratio = fm.payout_ratio;
@@ -166,7 +167,7 @@ export default function Overview() {
         </div>
       </header>
 
-      {(review > 0 || fee > 0 || pending > 0) && (
+      {(review > 0 || fee > 0 || pending > 0 || kyc > 0) && (
         <div className="dash-attention" role="status">
           <TriangleAlert size={18} aria-hidden="true" />
           <span>
@@ -174,7 +175,9 @@ export default function Overview() {
             {review > 0 && <Link to="/dashboard/accounts?status=review">{review} account{review === 1 ? '' : 's'} to review</Link>}
             {review > 0 && pending > 0 && ' · '}
             {pending > 0 && <Link to="/dashboard/payouts">{pending} payout{pending === 1 ? '' : 's'} to send ({money(pendingAmt, 0)})</Link>}
-            {fee > 0 && <span className="muted">{(review > 0 || pending > 0) ? ' · ' : ''}{fee} activation fee{fee === 1 ? '' : 's'} unpaid</span>}
+            {kyc > 0 && (review > 0 || pending > 0) && ' · '}
+            {kyc > 0 && <Link to="/dashboard/kyc">{kyc} ID check{kyc === 1 ? '' : 's'}</Link>}
+            {fee > 0 && <span className="muted">{(review > 0 || pending > 0 || kyc > 0) ? ' · ' : ''}{fee} activation fee{fee === 1 ? '' : 's'} unpaid</span>}
           </span>
         </div>
       )}

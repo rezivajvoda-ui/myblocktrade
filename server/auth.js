@@ -66,6 +66,13 @@ export function requireAuth(req, _res, next) {
   next();
 }
 
+export const STAFF = ['admin', 'manager'];
+export function requireStaff(req, _res, next) {
+  if (!req.user) return next(new HttpError(401, 'Please log in'));
+  if (!STAFF.includes(req.user.role)) return next(new HttpError(403, 'Team members only'));
+  next();
+}
+
 export function requireAdmin(req, _res, next) {
   if (!req.user) return next(new HttpError(401, 'Please log in'));
   if (req.user.role !== 'admin') return next(new HttpError(403, 'Admins only'));

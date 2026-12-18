@@ -122,5 +122,6 @@ export const DEFAULT_SETTINGS = {
   day_reset_utc_hour: 0,
   announcement: '',
   telegram_chat_ids: '', // team chats that get alerts (comma separated)
-  telegram_events: { order_paid: true, passed: true, payout_requested: true, failed: false },
+  telegram_events: { order_paid: true, passed: true, payout_requested: true, kyc: true, failed: false },
+  require_kyc_for_payouts: true, // traders need an approved ID check before their first payout
 };

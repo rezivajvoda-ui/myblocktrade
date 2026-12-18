@@ -3,6 +3,7 @@ import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import { Menu, X } from 'lucide-react';
 import { Logo } from '../../components/ui.jsx';
 import { useApp } from '../../lib/store.jsx';
+import { trackView } from '../../lib/track.js';
 
 export function Disclaimer() {
   const { settings } = useApp();
@@ -31,6 +32,7 @@ export default function SiteLayout() {
     return () => window.removeEventListener('scroll', f);
   }, []);
   const overHero = loc.pathname === '/' && atTop && !open;
+  useEffect(() => { trackView(loc.pathname); }, [loc.pathname]);
 
   return (
     <div className="site">

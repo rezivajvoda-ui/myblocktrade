@@ -81,8 +81,10 @@ const ACTIONS = {
   'POST /orders/:id/cancel': () => ['Cancelled order', 'order'],
   'POST /programs': (p, d) => [`Created program “${d.name || ''}”`],
   'PUT /programs/:id': (p, d) => [`Changed program “${d.name || p.id}”`],
-  'PATCH /users/:id': (p, d) => [d.role ? (d.role === 'admin' ? 'Made admin:' : 'Removed admin rights from') : d.status === 'banned' ? 'Suspended' : 'Reactivated', 'user'],
-  'POST /admins': (p, d) => [`Added an admin: ${d.email || ''}`],
+  'PATCH /users/:id': (p, d) => [d.role ? (d.role === 'admin' ? 'Made admin:' : d.role === 'manager' ? 'Made manager:' : 'Removed team access from') : d.status === 'banned' ? 'Suspended' : 'Reactivated', 'user'],
+  'POST /kyc/:userId/approve': (p) => ['Approved the ID check of', 'user', p.userId],
+  'POST /kyc/:userId/reject': (p, d) => [`Sent back the ID check${d.note ? ` (“${d.note}”)` : ''} of`, 'user', p.userId],
+  'POST /admins': (p, d) => [`Added ${d.role === 'manager' ? 'a manager' : 'an admin'}: ${d.email || ''}`],
   'POST /users/:id/password-link': () => ['Made a password link for', 'user'],
   'POST /coupons': (p, d) => [`Created coupon ${d.code || ''}`],
   'PATCH /coupons/:id': () => ['Changed a coupon'],
@@ -164,7 +166,7 @@ export function UserProfile() {
       <div className="page-title">
         <div>
           <div className="row" style={{ gap: 8, marginBottom: 8 }}>
-            {u.role === 'admin' ? <Badge tone="warn">Admin</Badge> : <Badge tone="info">Trader</Badge>}
+            {u.role === 'admin' ? <Badge tone="warn">Admin</Badge> : u.role === 'manager' ? <Badge tone="warn">Manager</Badge> : <Badge tone="info">Trader</Badge>}
             {u.status === 'banned' && <Badge tone="bad">Suspended</Badge>}
           </div>
           <h1>{u.name}</h1>
@@ -222,6 +224,96 @@ export function UserProfile() {
           <div className="row" style={{ justifyContent: 'flex-end', marginTop: 16 }}><button className="btn btn-primary" onClick={() => setLink(null)}>Done</button></div>
         </Modal>
       )}
+    </>
+  );
+}
+
+// ---------------------------------------------------------------- ID checks
+const DOC_NAME = { passport: 'Passport', id_card: 'ID card', driving_licence: 'Driving licence' };
+const DOC_PART = { front: 'Front', back: 'Back', selfie: 'Selfie' };
+
+export function KycPage() {
+  const { toast } = useApp();
+  const [tab, setTab] = useState('pending');
+  const [d, setD] = useState(null);
+  const [open, setOpen] = useState(null);
+  const [note, setNote] = useState('');
+  const [zoom, setZoom] = useState(null);
+  const load = useCallback(() => get(`/admin/kyc?status=${tab}`).then(setD).catch(() => setD({ checks: [], counts: {} })), [tab]);
+  useEffect(() => { setD(null); load(); }, [load]);
+  async function decide(c, ok) {
+    try {
+      if (ok) await post(`/admin/kyc/${c.id}/approve`);
+      else await post(`/admin/kyc/${c.id}/reject`, { note });
+      toast(ok ? `${c.name} is verified` : `${c.name} was asked to send it again`, 'ok');
+      setOpen(null); setNote(''); load();
+    } catch (e) { toast(e.message, 'bad'); }
+  }
+  const counts = d?.counts || {};
+  return (
+    <>
+      <div className="page-title"><div><h1>ID checks</h1><p>Traders send a document and a selfie once, before their first payout. Approve when the name, photo and selfie match.</p></div></div>
+      <div className="range" style={{ marginBottom: 14 }} role="group" aria-label="Show">
+        {[['pending', 'Waiting'], ['approved', 'Approved'], ['rejected', 'Sent back']].map(([v, l]) => (
+          <button key={v} type="button" aria-pressed={tab === v} className={tab === v ? 'on' : ''} onClick={() => setTab(v)}>{l}{counts[v] ? ` (${counts[v]})` : ''}</button>
+        ))}
+      </div>
+      <div className="panel">
+        {!d ? <Loading /> : d.checks.length ? (
+          <div style={{ overflowX: 'auto' }}>
+            <table className="table">
+              <thead><tr><th>Trader</th><th>Name on document</th><th>Document</th><th>Sent</th><th className="right">Funded accounts</th><th>{tab === 'pending' ? '' : 'Checked by'}</th><th /></tr></thead>
+              <tbody>{d.checks.map((c) => (
+                <tr key={c.id}>
+                  <td><Link to={`/dashboard/users/${c.id}`}><b>{c.name}</b></Link><div className="faint">{c.email}</div></td>
+                  <td>{c.kyc_full_name}{c.kyc_full_name && c.name && c.kyc_full_name.trim().toLowerCase() !== c.name.trim().toLowerCase() && <> <Badge tone="warn">Different from account name</Badge></>}</td>
+                  <td>{DOC_NAME[c.kyc_doc_type] || c.kyc_doc_type} <span className="faint">{c.kyc_country}</span></td>
+                  <td className="nowrap">{dateTime(c.kyc_submitted_at)}</td>
+                  <td className="right">{c.funded}</td>
+                  <td className="muted">{tab === 'pending' ? '' : <>{c.reviewed_by}{c.kyc_note && <div className="faint">{c.kyc_note}</div>}</>}</td>
+                  <td className="right"><button type="button" className={`btn btn-sm ${tab === 'pending' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => { setOpen(c); setNote(''); }}>{tab === 'pending' ? 'Review' : 'View'}</button></td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        ) : <Empty title={tab === 'pending' ? 'Nothing to check' : 'None yet'}>{tab === 'pending' ? 'New ID checks appear here as soon as a trader sends them.' : 'Checks you decide on move here.'}</Empty>}
+      </div>
+      {open && (
+        <Modal title={`ID check: ${open.name}`} onClose={() => setOpen(null)} wide>
+          <dl className="kyc-facts">
+            <div><dt>Name on document</dt><dd>{open.kyc_full_name}</dd></div>
+            <div><dt>Account name</dt><dd>{open.name}</dd></div>
+            <div><dt>Document</dt><dd>{DOC_NAME[open.kyc_doc_type] || open.kyc_doc_type}, {open.kyc_country}</dd></div>
+            <div><dt>Account country</dt><dd>{open.country || '—'}</dd></div>
+          </dl>
+          <div className="kyc-docs">
+            {(open.docs || []).map((k) => {
+              const src = `/api/admin/kyc/${open.id}/doc/${k}?v=${encodeURIComponent(open.kyc_submitted_at)}`;
+              return (
+                <button type="button" key={k} className="kyc-doc" onClick={() => setZoom(src)} aria-label={`Open ${DOC_PART[k] || k} full size`}>
+                  <img src={src} alt={`${DOC_PART[k] || k} of the document`} loading="lazy" />
+                  <span>{DOC_PART[k] || k}</span>
+                </button>
+              );
+            })}
+          </div>
+          {open.kyc_status === 'pending' ? (
+            <>
+              <label className="field" style={{ marginTop: 14 }}>
+                <span>If something is wrong, tell the trader what to fix</span>
+                <input className="input" value={note} maxLength={300} placeholder="For example: the photo is blurry, please retake it in daylight" onChange={(e) => setNote(e.target.value)} />
+              </label>
+              <div className="row" style={{ justifyContent: 'flex-end' }}>
+                <button type="button" className="btn btn-ghost" disabled={!note.trim()} onClick={() => decide(open, false)}>Send back</button>
+                <button type="button" className="btn btn-primary" onClick={() => decide(open, true)}>Approve</button>
+              </div>
+            </>
+          ) : (
+            <p className="muted" style={{ marginBottom: 0 }}>{open.kyc_status === 'approved' ? 'Approved' : 'Sent back'} by {open.reviewed_by || 'a team member'} on {dateTime(open.kyc_reviewed_at)}.{open.kyc_note ? ` Note: ${open.kyc_note}` : ''}</p>
+          )}
+        </Modal>
+      )}
+      {zoom && <div className="kyc-zoom" role="dialog" aria-label="Photo, full size" onClick={() => setZoom(null)} onKeyDown={(e) => e.key === 'Escape' && setZoom(null)} tabIndex={-1}><img src={zoom} alt="Document, full size" /><button type="button" className="btn btn-ghost" onClick={() => setZoom(null)} autoFocus>Close</button></div>}
     </>
   );
 }

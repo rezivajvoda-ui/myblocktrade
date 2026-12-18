@@ -219,3 +219,36 @@ CREATE TABLE IF NOT EXISTS user_logins (
 );
 CREATE INDEX IF NOT EXISTS user_logins_user_idx ON user_logins(user_id);
 CREATE INDEX IF NOT EXISTS user_logins_ip_idx ON user_logins(ip);
+
+-- ID checks (KYC) before payouts
+ALTER TABLE users ADD COLUMN IF NOT EXISTS kyc_status TEXT NOT NULL DEFAULT 'none';   -- none | pending | approved | rejected
+ALTER TABLE users ADD COLUMN IF NOT EXISTS kyc_note TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS kyc_full_name TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS kyc_country TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS kyc_doc_type TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS kyc_submitted_at TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS kyc_reviewed_at TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS kyc_reviewed_by BIGINT REFERENCES users(id);
+CREATE TABLE IF NOT EXISTS kyc_documents (
+  id          BIGSERIAL PRIMARY KEY,
+  user_id     BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind        TEXT NOT NULL,          -- front | back | selfie
+  mime        TEXT NOT NULL,
+  data        BYTEA NOT NULL,
+  bytes       INT NOT NULL,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (user_id, kind)
+);
+
+-- website visits, for the growth funnel (anonymous: a random id kept in the visitor's browser)
+CREATE TABLE IF NOT EXISTS page_views (
+  id          BIGSERIAL PRIMARY KEY,
+  visitor     TEXT NOT NULL,
+  path        TEXT NOT NULL,
+  source      TEXT NOT NULL,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS page_views_created_idx ON page_views(created_at);
+CREATE INDEX IF NOT EXISTS page_views_visitor_idx ON page_views(visitor);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS visitor_id TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS signup_source TEXT;

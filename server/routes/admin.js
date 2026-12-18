@@ -1,11 +1,11 @@
 import { Router } from 'express';
 import { many, one, q, getSettings, saveSettings } from '../db.js';
-import { requireAdmin, publicUser } from '../auth.js';
+import { requireStaff, publicUser } from '../auth.js';
 import { engine } from '../engine/engine.js';
 import { markOrderPaid, grantAccount } from '../services.js';
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
-import { bad, notFound, isEmail, randomCode } from '../util.js';
+import { bad, notFound, forbidden, isEmail, randomCode } from '../util.js';
 import { createUserToken, linkFor } from '../tokens.js';
 import { riskFlags, cachedRiskFlags, flagsFor } from '../risk.js';
 import { telegram, telegramReady, TELEGRAM_EVENTS } from '../notify.js';
@@ -13,7 +13,18 @@ import { grantAccount as grantFree } from '../services.js';
 import { DEFAULT_SETTINGS } from '../defaults.js';
 
 const r = Router();
-r.use(requireAdmin);
+r.use(requireStaff);
+
+// managers run day-to-day work; money rules, free accounts, team roles and settings stay with admins
+const ADMIN_ONLY = [
+  ['PUT', /^\/settings$/], ['POST', /^\/programs/], ['PUT', /^\/programs/], ['POST', /^\/coupons/], ['PATCH', /^\/coupons/],
+  ['POST', /^\/admins$/], ['POST', /^\/accounts\/grant$/], ['POST', /^\/accounts\/\d+\/(retry|reset|adjust)$/],
+  ['POST', /^\/telegram\/test$/], ['POST', /^\/commissions\/\d+\/paid$/], ['POST', /^\/orders\/\d+\/mark-paid$/],
+];
+r.use((req, _res, next) => {
+  if (req.user.role !== 'admin' && ADMIN_ONLY.some(([m, re]) => m === req.method && re.test(req.path))) return next(forbidden('Only admins can do this'));
+  next();
+});
 
 // activity log: every successful change an admin makes is recorded (passwords and tokens are never stored)
 r.use((req, res, next) => {
@@ -222,7 +233,8 @@ r.get('/live', async (_req, res) => {
         (SELECT count(*)::int FROM accounts WHERE status='review') AS review,
         (SELECT count(*)::int FROM accounts WHERE status='awaiting_fee') AS awaiting_fee,
         (SELECT count(*)::int FROM payouts WHERE status IN ('requested','approved')) AS payouts,
-        (SELECT COALESCE(sum(amount),0) FROM payouts WHERE status IN ('requested','approved')) AS payouts_amount`),
+        (SELECT COALESCE(sum(amount),0) FROM payouts WHERE status IN ('requested','approved')) AS payouts_amount,
+        (SELECT count(*)::int FROM users WHERE kyc_status='pending') AS kyc`),
   ]);
   const flags = await cachedRiskFlags();
   res.json({ activity, counts: { ...counts, flags: new Set(flags.map((f) => f.user_id)).size }, live: engineSnapshot(), at: new Date().toISOString() });
@@ -400,7 +412,12 @@ r.get('/users', async (req, res) => {
 r.patch('/users/:id', async (req, res) => {
   const { role, status } = req.body || {};
   if (Number(req.params.id) === req.user.id) throw bad('You cannot change your own role or status');
-  if (role && !['trader', 'admin'].includes(role)) throw bad('Invalid role');
+  if (role && !['trader', 'admin', 'manager'].includes(role)) throw bad('Invalid role');
+  if (req.user.role !== 'admin') {
+    if (role) throw forbidden('Only admins can change roles');
+    const target = await one('SELECT role FROM users WHERE id=$1', [req.params.id]);
+    if (target && target.role !== 'trader') throw forbidden('Managers can only suspend traders');
+  }
   if (status && !['active', 'banned'].includes(status)) throw bad('Invalid status');
   const u = await one('UPDATE users SET role=COALESCE($2, role), status=COALESCE($3, status) WHERE id=$1 RETURNING *', [req.params.id, role || null, status || null]);
   if (!u) throw notFound();
@@ -411,17 +428,19 @@ r.patch('/users/:id', async (req, res) => {
 r.post('/admins', async (req, res) => {
   const email = String(req.body?.email || '').trim().toLowerCase();
   const name = String(req.body?.name || '').trim().slice(0, 80);
+  const role = req.body?.role === 'manager' ? 'manager' : 'admin';
   if (!isEmail(email)) throw bad('Enter a valid email address');
   let u = await one('SELECT * FROM users WHERE email=$1', [email]);
   if (u) {
     if (u.status !== 'active') throw bad('This account is suspended. Reactivate it first.');
-    if (u.role !== 'admin') u = await one(`UPDATE users SET role='admin' WHERE id=$1 RETURNING *`, [u.id]);
+    if (u.id === req.user.id) throw bad('That’s your own account');
+    if (u.role !== role) u = await one('UPDATE users SET role=$2 WHERE id=$1 RETURNING *', [u.id, role]);
     return res.json({ user: publicUser(u), existing: true });
   }
   const hash = await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 10); // nobody knows this password; the link sets the real one
   u = await one(
-    `INSERT INTO users (email, password_hash, name, role, referral_code) VALUES ($1,$2,$3,'admin',$4) RETURNING *`,
-    [email, hash, name || email.split('@')[0], randomCode(8)],
+    `INSERT INTO users (email, password_hash, name, role, referral_code) VALUES ($1,$2,$3,$4,$5) RETURNING *`,
+    [email, hash, name || email.split('@')[0], role, randomCode(8)],
   );
   const token = await createUserToken(u.id, 'setup', 24 * 7, req.user.id);
   res.json({ user: publicUser(u), existing: false, link: linkFor(req, token), expires: '7 days' });
@@ -431,6 +450,7 @@ r.post('/admins', async (req, res) => {
 r.post('/users/:id/password-link', async (req, res) => {
   const u = await one('SELECT * FROM users WHERE id=$1', [req.params.id]);
   if (!u) throw notFound();
+  if (req.user.role !== 'admin' && u.role !== 'trader') throw forbidden('Only admins can make links for team members');
   const token = await createUserToken(u.id, 'reset', 48, req.user.id);
   res.json({ link: linkFor(req, token), expires: '48 hours' });
 });
@@ -561,6 +581,88 @@ r.post('/telegram/test', async (req, res) => {
   res.json({ sent: out.sent });
 });
 
+// ---------- ID checks ----------
+r.get('/kyc', async (req, res) => {
+  const status = ['pending', 'approved', 'rejected'].includes(req.query.status) ? req.query.status : 'pending';
+  const rows = await many(
+    `SELECT u.id, u.name, u.email, u.country, u.kyc_status, u.kyc_note, u.kyc_full_name, u.kyc_country, u.kyc_doc_type, u.kyc_submitted_at, u.kyc_reviewed_at,
+       rv.email AS reviewed_by, array(SELECT kind FROM kyc_documents d WHERE d.user_id=u.id ORDER BY array_position(ARRAY['front','back','selfie'], kind)) AS docs,
+       (SELECT count(*)::int FROM accounts a WHERE a.user_id=u.id AND a.phase='funded') AS funded
+     FROM users u LEFT JOIN users rv ON rv.id=u.kyc_reviewed_by WHERE u.kyc_status=$1 ORDER BY u.kyc_submitted_at ${status === 'pending' ? 'ASC' : 'DESC'} LIMIT 200`, [status]);
+  const counts = await one(`SELECT count(*) FILTER (WHERE kyc_status='pending')::int AS pending, count(*) FILTER (WHERE kyc_status='approved')::int AS approved, count(*) FILTER (WHERE kyc_status='rejected')::int AS rejected FROM users`);
+  res.json({ checks: rows, counts });
+});
+r.get('/kyc/:userId/doc/:kind', async (req, res) => {
+  const d = await one('SELECT mime, data FROM kyc_documents WHERE user_id=$1 AND kind=$2', [req.params.userId, req.params.kind]);
+  if (!d) throw notFound();
+  res.setHeader('content-type', d.mime);
+  res.setHeader('cache-control', 'private, no-store');
+  res.setHeader('x-content-type-options', 'nosniff');
+  res.setHeader('content-disposition', 'inline');
+  res.send(d.data);
+});
+r.post('/kyc/:userId/approve', async (req, res) => {
+  const u = await one(`UPDATE users SET kyc_status='approved', kyc_note=NULL, kyc_reviewed_at=now(), kyc_reviewed_by=$2 WHERE id=$1 AND kyc_status='pending' RETURNING id`, [req.params.userId, req.user.id]);
+  if (!u) throw bad('This ID check is not waiting for review');
+  res.json({ ok: true });
+});
+r.post('/kyc/:userId/reject', async (req, res) => {
+  const note = String(req.body?.note || '').trim().slice(0, 300);
+  if (!note) throw bad('Tell the trader what to fix');
+  const u = await one(`UPDATE users SET kyc_status='rejected', kyc_note=$3, kyc_reviewed_at=now(), kyc_reviewed_by=$2 WHERE id=$1 AND kyc_status='pending' RETURNING id`, [req.params.userId, req.user.id, note]);
+  if (!u) throw bad('This ID check is not waiting for review');
+  res.json({ ok: true });
+});
+
+// ---------- growth ----------
+r.get('/growth', async (req, res) => {
+  const days = [7, 30, 90].includes(Number(req.query.days)) ? Number(req.query.days) : 30;
+  const P = [days];
+  const range = `>= current_date - ($1::int - 1)`;
+  const [funnel, daily, sources, repeat, coupons, affiliates] = await Promise.all([
+    one(`SELECT
+        (SELECT count(DISTINCT visitor)::int FROM page_views WHERE created_at::date ${range}) AS visitors,
+        (SELECT count(*)::int FROM users WHERE role='trader' AND created_at::date ${range}) AS signups,
+        (SELECT count(DISTINCT user_id)::int FROM orders WHERE status='paid' AND kind='challenge' AND paid_at::date ${range}) AS buyers,
+        (SELECT count(*)::int FROM (SELECT user_id FROM orders WHERE status='paid' AND kind='challenge' GROUP BY user_id
+            HAVING min(paid_at)::date ${range}) x) AS first_buyers,
+        (SELECT count(DISTINCT o.user_id)::int FROM orders o WHERE o.status='paid' AND o.kind='challenge' AND o.paid_at::date ${range}
+            AND EXISTS (SELECT 1 FROM orders e WHERE e.user_id=o.user_id AND e.status='paid' AND e.kind='challenge' AND e.paid_at < o.paid_at)) AS returning_buyers`, P),
+    many(`SELECT to_char(d,'YYYY-MM-DD') AS day, (SELECT count(DISTINCT visitor)::int FROM page_views v WHERE v.created_at::date=d::date) AS visitors,
+             (SELECT count(*)::int FROM users u WHERE u.role='trader' AND u.created_at::date=d::date) AS signups
+      FROM generate_series(current_date - ($1::int - 1), current_date, interval '1 day') d ORDER BY d`, P),
+    many(`WITH v AS (SELECT DISTINCT ON (visitor) visitor, source FROM page_views WHERE created_at::date ${range} ORDER BY visitor, created_at),
+          s AS (SELECT COALESCE(NULLIF(signup_source,''),'direct') AS source, id FROM users WHERE role='trader' AND created_at::date ${range}),
+          b AS (SELECT COALESCE(NULLIF(u.signup_source,''),'direct') AS source, o.user_id, o.amount FROM orders o JOIN users u ON u.id=o.user_id
+                WHERE o.status='paid' AND o.kind<>'grant' AND o.paid_at::date ${range})
+          SELECT src AS source,
+            (SELECT count(*)::int FROM v WHERE v.source=src) AS visitors,
+            (SELECT count(*)::int FROM s WHERE s.source=src) AS signups,
+            (SELECT count(DISTINCT user_id)::int FROM b WHERE b.source=src) AS buyers,
+            (SELECT COALESCE(sum(amount),0) FROM b WHERE b.source=src) AS revenue
+          FROM (SELECT source AS src FROM v UNION SELECT source FROM s UNION SELECT source FROM b) all_src
+          ORDER BY revenue DESC, visitors DESC LIMIT 12`, P),
+    one(`WITH per AS (SELECT user_id, count(*) AS n, sum(amount) AS spent, min(paid_at) AS first FROM orders WHERE status='paid' AND kind<>'grant' GROUP BY user_id)
+         SELECT count(*)::int AS buyers, count(*) FILTER (WHERE n >= 2)::int AS repeat_buyers,
+           COALESCE(avg(spent),0) AS avg_spent, COALESCE(sum(spent),0) AS total,
+           COALESCE((SELECT sum(o.amount) FROM orders o JOIN per ON per.user_id=o.user_id WHERE o.status='paid' AND o.kind<>'grant' AND o.paid_at > per.first),0) AS repeat_revenue
+         FROM per`),
+    many(`SELECT c.code, c.percent_off, c.active, c.uses AS total_uses,
+             count(o.id)::int AS orders, COALESCE(sum(o.amount),0) AS revenue, COALESCE(sum(o.discount),0) AS discount
+      FROM coupons c LEFT JOIN orders o ON o.coupon_code=c.code AND o.status='paid' AND o.paid_at::date ${range}
+      GROUP BY c.id ORDER BY revenue DESC, c.id DESC LIMIT 50`, P),
+    many(`SELECT a.id, a.name, a.email,
+             (SELECT count(*)::int FROM users r WHERE r.referred_by=a.id) AS referred,
+             (SELECT count(DISTINCT o.user_id)::int FROM orders o JOIN users r ON r.id=o.user_id WHERE r.referred_by=a.id AND o.status='paid' AND o.kind<>'grant') AS paying,
+             (SELECT COALESCE(sum(o.amount),0) FROM orders o JOIN users r ON r.id=o.user_id WHERE r.referred_by=a.id AND o.status='paid' AND o.kind<>'grant' AND o.paid_at::date ${range}) AS revenue,
+             (SELECT COALESCE(sum(c.amount),0) FROM commissions c WHERE c.affiliate_user_id=a.id AND c.created_at::date ${range}) AS commission,
+             (SELECT COALESCE(sum(c.amount),0) FROM commissions c WHERE c.affiliate_user_id=a.id AND c.status='pending') AS unpaid
+      FROM users a WHERE EXISTS (SELECT 1 FROM users r WHERE r.referred_by=a.id)
+      ORDER BY revenue DESC, referred DESC LIMIT 50`, P),
+  ]);
+  res.json({ days, funnel, daily, sources, repeat, coupons, affiliates });
+});
+
 // ---------- coupons ----------
 r.get('/coupons', async (_req, res) => res.json({ coupons: await many('SELECT * FROM coupons ORDER BY id DESC') }));
 r.post('/coupons', async (req, res) => {
@@ -606,6 +708,7 @@ r.put('/settings', async (req, res) => {
     if (k in patch) patch[k] = Number(patch[k]) || 0;
   }
   if ('auto_fund' in patch) patch.auto_fund = !!patch.auto_fund;
+  if ('require_kyc_for_payouts' in patch) patch.require_kyc_for_payouts = !!patch.require_kyc_for_payouts;
   if ('telegram_chat_ids' in patch) patch.telegram_chat_ids = String(patch.telegram_chat_ids || '').split(/[\s,]+/).filter((x) => /^-?\d{3,20}$|^@[A-Za-z0-9_]{4,40}$/.test(x)).join(', ');
   if ('telegram_events' in patch) patch.telegram_events = Object.fromEntries(Object.keys(TELEGRAM_EVENTS).map((k) => [k, !!(patch.telegram_events || {})[k]]));
   const s = await saveSettings(patch);

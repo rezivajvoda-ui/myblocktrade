@@ -1,7 +1,7 @@
 // Shell for the managers' dashboard at /dashboard: its own sidebar, live counts, and the admin tools inside.
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { Gauge, ShieldCheck, Banknote, ShoppingCart, UserRound, Layers, Ticket, Handshake, Settings, LogOut, Globe, Menu, LayoutGrid, ShieldAlert, History } from 'lucide-react';
+import { Gauge, ShieldCheck, Banknote, ShoppingCart, UserRound, Layers, Ticket, Handshake, Settings, LogOut, Globe, Menu, LayoutGrid, ShieldAlert, History, IdCard, TrendingUp } from 'lucide-react';
 import { useApp } from '../../lib/store.jsx';
 import { get } from '../../lib/api.js';
 import { reconnectSocket } from '../../lib/socket.js';
@@ -30,6 +30,7 @@ export default function DashLayout() {
   const [live, reload] = useLivePoll();
   useEffect(() => setOpen(false), [loc.pathname]);
   const c = live?.counts || {};
+  const isAdmin = user?.role === 'admin';
   const L = ({ to, icon: Icon, children, end, badge }) => (
     <NavLink to={to} end={end} className="dnav">
       <Icon size={17} aria-hidden="true" />
@@ -44,20 +45,22 @@ export default function DashLayout() {
         <aside className={`dash-side ${open ? 'open' : ''}`} aria-label="Dashboard navigation">
           <a className="dash-brand" href="/dashboard">
             <LogoMark size={24} />
-            <span>My Block Trade<small>Managers</small></span>
+            <span>My Block Trade<small>{isAdmin ? 'Managers' : 'Manager'}</small></span>
           </a>
           <L to="/dashboard" icon={Gauge} end>Overview</L>
+          <L to="/dashboard/growth" icon={TrendingUp}>Growth</L>
           <div className="dash-side-label">Operations</div>
           <L to="/dashboard/accounts" icon={ShieldCheck} badge={(c.review || 0) + (c.awaiting_fee || 0)}>Accounts</L>
           <L to="/dashboard/payouts" icon={Banknote} badge={c.payouts}>Payouts</L>
+          <L to="/dashboard/kyc" icon={IdCard} badge={c.kyc}>ID checks</L>
           <L to="/dashboard/orders" icon={ShoppingCart}>Orders</L>
           <L to="/dashboard/users" icon={UserRound}>Users</L>
           <L to="/dashboard/risk" icon={ShieldAlert} badge={c.flags}>Risk flags</L>
           <div className="dash-side-label">Setup</div>
-          <L to="/dashboard/programs" icon={Layers}>Programs</L>
-          <L to="/dashboard/coupons" icon={Ticket}>Coupons</L>
+          {isAdmin && <L to="/dashboard/programs" icon={Layers}>Programs</L>}
+          {isAdmin && <L to="/dashboard/coupons" icon={Ticket}>Coupons</L>}
           <L to="/dashboard/affiliates" icon={Handshake}>Affiliates</L>
-          <L to="/dashboard/settings" icon={Settings}>Settings</L>
+          {isAdmin && <L to="/dashboard/settings" icon={Settings}>Settings</L>}
           <L to="/dashboard/activity" icon={History}>Activity log</L>
           <div className="dash-side-foot">
             <div className="who">{user?.name}</div>
