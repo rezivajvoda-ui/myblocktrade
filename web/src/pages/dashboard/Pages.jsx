@@ -149,7 +149,7 @@ const short = (ua = '') => {
 
 export function UserProfile() {
   const { id } = useParams();
-  const { toast } = useApp();
+  const { toast, user: me } = useApp();
   const [d, setD] = useState(null);
   const [link, setLink] = useState(null);
   useEffect(() => { setD(null); get(`/admin/users/${id}`).then(setD).catch((e) => setD({ error: e.message })); }, [id]);
@@ -172,7 +172,7 @@ export function UserProfile() {
           <h1>{u.name}</h1>
           <p>{u.email}{u.country ? ` · ${u.country}` : ''} · joined {date(u.created_at)}{u.last_login_at ? ` · last sign-in ${dateTime(u.last_login_at)}` : ''}{u.referred_by_email ? ` · referred by ${u.referred_by_email}` : ''}</p>
         </div>
-        <div className="row"><button className="btn btn-ghost" onClick={passwordLink}>Password link</button><Link className="btn btn-ghost" to="/dashboard/users">All users</Link></div>
+        <div className="row">{me?.can_edit && <button className="btn btn-ghost" onClick={passwordLink}>Password link</button>}<Link className="btn btn-ghost" to="/dashboard/users">All users</Link></div>
       </div>
       <FlagList flags={d.flags} />
       <div className="grid g4" style={{ marginBottom: 16 }}>
@@ -233,7 +233,8 @@ const DOC_NAME = { passport: 'Passport', id_card: 'ID card', driving_licence: 'D
 const DOC_PART = { front: 'Front', back: 'Back', selfie: 'Selfie' };
 
 export function KycPage() {
-  const { toast } = useApp();
+  const { toast, user: me } = useApp();
+  const canEdit = !!me?.can_edit;
   const [tab, setTab] = useState('pending');
   const [d, setD] = useState(null);
   const [open, setOpen] = useState(null);
@@ -271,7 +272,7 @@ export function KycPage() {
                   <td className="nowrap">{dateTime(c.kyc_submitted_at)}</td>
                   <td className="right">{c.funded}</td>
                   <td className="muted">{tab === 'pending' ? '' : <>{c.reviewed_by}{c.kyc_note && <div className="faint">{c.kyc_note}</div>}</>}</td>
-                  <td className="right"><button type="button" className={`btn btn-sm ${tab === 'pending' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => { setOpen(c); setNote(''); }}>{tab === 'pending' ? 'Review' : 'View'}</button></td>
+                  <td className="right"><button type="button" className={`btn btn-sm ${canEdit && tab === 'pending' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => { setOpen(c); setNote(''); }}>{canEdit && tab === 'pending' ? 'Review' : 'View'}</button></td>
                 </tr>
               ))}</tbody>
             </table>
@@ -297,7 +298,7 @@ export function KycPage() {
               );
             })}
           </div>
-          {open.kyc_status === 'pending' ? (
+          {open.kyc_status === 'pending' ? canEdit && (
             <>
               <label className="field" style={{ marginTop: 14 }}>
                 <span>If something is wrong, tell the trader what to fix</span>

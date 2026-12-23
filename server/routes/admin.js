@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { many, one, q, getSettings, saveSettings } from '../db.js';
-import { requireStaff, publicUser } from '../auth.js';
+import { requireStaff, publicUser, isOwner } from '../auth.js';
 import { engine } from '../engine/engine.js';
 import { markOrderPaid, grantAccount } from '../services.js';
 import crypto from 'node:crypto';
@@ -15,14 +15,9 @@ import { DEFAULT_SETTINGS } from '../defaults.js';
 const r = Router();
 r.use(requireStaff);
 
-// managers run day-to-day work; money rules, free accounts, team roles and settings stay with admins
-const ADMIN_ONLY = [
-  ['PUT', /^\/settings$/], ['POST', /^\/programs/], ['PUT', /^\/programs/], ['POST', /^\/coupons/], ['PATCH', /^\/coupons/],
-  ['POST', /^\/admins$/], ['POST', /^\/accounts\/grant$/], ['POST', /^\/accounts\/\d+\/(retry|reset|adjust)$/],
-  ['POST', /^\/telegram\/test$/], ['POST', /^\/commissions\/\d+\/paid$/], ['POST', /^\/orders\/\d+\/mark-paid$/],
-];
+// only the owner can change anything; admins and managers can look but not touch
 r.use((req, _res, next) => {
-  if (req.user.role !== 'admin' && ADMIN_ONLY.some(([m, re]) => m === req.method && re.test(req.path))) return next(forbidden('Only admins can do this'));
+  if (!['GET', 'HEAD'].includes(req.method) && !isOwner(req.user)) return next(forbidden('View only: just the owner can make changes'));
   next();
 });
 
@@ -413,11 +408,6 @@ r.patch('/users/:id', async (req, res) => {
   const { role, status } = req.body || {};
   if (Number(req.params.id) === req.user.id) throw bad('You cannot change your own role or status');
   if (role && !['trader', 'admin', 'manager'].includes(role)) throw bad('Invalid role');
-  if (req.user.role !== 'admin') {
-    if (role) throw forbidden('Only admins can change roles');
-    const target = await one('SELECT role FROM users WHERE id=$1', [req.params.id]);
-    if (target && target.role !== 'trader') throw forbidden('Managers can only suspend traders');
-  }
   if (status && !['active', 'banned'].includes(status)) throw bad('Invalid status');
   const u = await one('UPDATE users SET role=COALESCE($2, role), status=COALESCE($3, status) WHERE id=$1 RETURNING *', [req.params.id, role || null, status || null]);
   if (!u) throw notFound();
@@ -450,7 +440,6 @@ r.post('/admins', async (req, res) => {
 r.post('/users/:id/password-link', async (req, res) => {
   const u = await one('SELECT * FROM users WHERE id=$1', [req.params.id]);
   if (!u) throw notFound();
-  if (req.user.role !== 'admin' && u.role !== 'trader') throw forbidden('Only admins can make links for team members');
   const token = await createUserToken(u.id, 'reset', 48, req.user.id);
   res.json({ link: linkFor(req, token), expires: '48 hours' });
 });

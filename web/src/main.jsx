@@ -40,11 +40,11 @@ const Admin = {
   Settings: lazy(() => import('./pages/admin/Admin.jsx').then((m) => ({ default: m.AdminSettings }))),
 };
 
-// pages only admins can change; managers see a short note instead
+// pages only admins can see (and only the owner can change); managers see a short note instead
 function AdminOnly({ children }) {
   const { user } = useApp();
   if (user?.role === 'admin') return children;
-  return <Empty title="Only admins can open this page">Prices, rules, coupons and settings are changed by an admin. Ask one if something here needs to change.</Empty>;
+  return <Empty title="Only admins can open this page">Programs, coupons and settings are visible to admins, and only the owner can change them.</Empty>;
 }
 
 // the old admin panel moved to /dashboard: keep old links and bookmarks working

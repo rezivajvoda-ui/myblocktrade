@@ -79,6 +79,7 @@ export default function DashLayout() {
             <button className="btn btn-quiet" type="button" aria-label="Open menu" onClick={() => setOpen(true)}><Menu size={22} /></button>
           </div>
           <div className="dash-content">
+            {user && !user.can_edit && <div className="callout" role="note" style={{ marginBottom: 16 }}><div><b>View only.</b> <span className="muted">You can look around, but only the owner can make changes.</span></div></div>}
             <Outlet context={{ live, reload }} />
           </div>
         </div>

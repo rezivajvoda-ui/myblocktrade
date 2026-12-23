@@ -99,4 +99,11 @@ export async function migrate() {
       console.log(`[db] promoted ${adminEmail} to admin`);
     }
   }
+
+  // say at startup whether the owner (the only person who can make changes) can actually log in and edit
+  const ownerEmail = (process.env.OWNER_EMAIL || adminEmail).trim().toLowerCase();
+  if (ownerEmail) {
+    const o = await one('SELECT role, status FROM users WHERE email=$1', [ownerEmail]);
+    console.log(`[db] owner account: ${!o ? 'NOT FOUND' : o.role !== 'admin' ? `NOT AN ADMIN (${o.role})` : o.status !== 'active' ? 'SUSPENDED' : 'ready'}`);
+  }
 }

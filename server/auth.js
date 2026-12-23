@@ -43,10 +43,16 @@ export function parseCookieHeader(header = '') {
 }
 export const sessionCookieName = COOKIE;
 
+// The owner is the only person who can change anything in the dashboard. Everyone else on the team can only look.
+// Set by OWNER_EMAIL on the server (ADMIN_EMAIL if that is empty), so it can't be given away from inside the dashboard.
+const OWNER_EMAIL = (process.env.OWNER_EMAIL || process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+if (!OWNER_EMAIL) console.warn('[auth] OWNER_EMAIL and ADMIN_EMAIL are not set: nobody can make changes in the dashboard.');
+export const isOwner = (u) => !!OWNER_EMAIL && u?.role === 'admin' && u.email === OWNER_EMAIL;
+
 export function publicUser(u) {
   if (!u) return null;
   return {
-    id: u.id, email: u.email, name: u.name, country: u.country, role: u.role,
+    id: u.id, email: u.email, name: u.name, country: u.country, role: u.role, can_edit: isOwner(u),
     referral_code: u.referral_code, payout_wallet: u.payout_wallet, payout_network: u.payout_network, created_at: u.created_at,
   };
 }

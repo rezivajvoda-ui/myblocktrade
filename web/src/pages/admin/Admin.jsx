@@ -47,7 +47,7 @@ function GrantModal({ onClose, onDone }) {
 }
 
 export function AdminAccounts() {
-  const isAdmin = useApp().user?.role === 'admin';
+  const canEdit = !!useApp().user?.can_edit;
   const initial = new URLSearchParams(window.location.search).get('status') || '';
   const [status, setStatus] = useState(initial);
   const [search, setSearch] = useState('');
@@ -60,7 +60,7 @@ export function AdminAccounts() {
   useEffect(() => { const t = setTimeout(load, 200); return () => clearTimeout(t); }, [load]);
   return (
     <>
-      <div className="page-title"><div><h1>Accounts</h1><p>Every challenge and funded account.</p></div><div className="row"><ExportButton kind="accounts" />{isAdmin && <button className="btn btn-primary" onClick={() => setGrant(true)}>Give a free account</button>}</div></div>
+      <div className="page-title"><div><h1>Accounts</h1><p>Every challenge and funded account.</p></div><div className="row"><ExportButton kind="accounts" />{canEdit && <button className="btn btn-primary" onClick={() => setGrant(true)}>Give a free account</button>}</div></div>
       <div className="spread" style={{ marginBottom: 14, flexWrap: 'wrap' }}>
         <div className="seg">{ACC_FILTERS.map(([k, l]) => <button key={k} aria-pressed={status === k} onClick={() => setStatus(k)}>{l}</button>)}</div>
         <input className="input" style={{ maxWidth: 280 }} placeholder="Search login, email or name" value={search} onChange={(e) => setSearch(e.target.value)} />
@@ -96,7 +96,7 @@ export function AdminAccounts() {
 }
 
 export function AdminAccountDetail() {
-  const isAdmin = useApp().user?.role === 'admin';
+  const canEdit = !!useApp().user?.can_edit;
   const { id } = useParams();
   const { toast } = useApp();
   const [d, load] = useLoad(`/admin/accounts/${id}`);
@@ -143,11 +143,11 @@ export function AdminAccountDetail() {
           <p><Link to={`/dashboard/users/${a.user_id}`}>{a.user_name}</Link> ({a.email}{a.country ? `, ${a.country}` : ''}), {sizeLabel(Number(a.account_size))} {a.program_name}, opened {date(a.created_at)}</p>
         </div>
         <div className="row">
-          {a.status === 'review' && <button className="btn btn-primary" onClick={approve}>Approve and fund</button>}
-          {isAdmin && <button className="btn btn-ghost" onClick={() => setToolOpen('retry')}>Free retry</button>}
-          {isAdmin && <button className="btn btn-ghost" onClick={() => setToolOpen('reset')}>Reset</button>}
-          {isAdmin && a.status === 'active' && <button className="btn btn-ghost" onClick={() => setToolOpen('adjust')}>Adjust balance</button>}
-          {a.status !== 'failed' && <button className="btn btn-danger" onClick={() => setFailOpen(true)}>Close account</button>}
+          {canEdit && a.status === 'review' && <button className="btn btn-primary" onClick={approve}>Approve and fund</button>}
+          {canEdit && <button className="btn btn-ghost" onClick={() => setToolOpen('retry')}>Free retry</button>}
+          {canEdit && <button className="btn btn-ghost" onClick={() => setToolOpen('reset')}>Reset</button>}
+          {canEdit && a.status === 'active' && <button className="btn btn-ghost" onClick={() => setToolOpen('adjust')}>Adjust balance</button>}
+          {canEdit && a.status !== 'failed' && <button className="btn btn-danger" onClick={() => setFailOpen(true)}>Close account</button>}
         </div>
       </div>
       <FlagList flags={d.flags} />
@@ -190,10 +190,10 @@ export function AdminAccountDetail() {
           <div className="panel-head"><h2>Activity</h2></div>
           <div className="panel-pad" style={{ display: 'grid', gap: 10 }}>
             {d.events.map((e) => <div key={e.id} className="spread" style={{ alignItems: 'flex-start', fontSize: '.88rem' }}><span>{e.type === 'admin_note' ? <b>Note: </b> : null}{e.message}</span><span className="faint nowrap">{dateTime(e.created_at)}</span></div>)}
-            <form className="row" onSubmit={addNote} style={{ flexWrap: 'nowrap', marginTop: 8 }}>
+            {canEdit && <form className="row" onSubmit={addNote} style={{ flexWrap: 'nowrap', marginTop: 8 }}>
               <input className="input" placeholder="Add an internal note" value={note} onChange={(e) => setNote(e.target.value)} />
               <button className="btn btn-ghost" disabled={!note}>Add</button>
-            </form>
+            </form>}
           </div>
         </div>
         <div className="panel">
@@ -233,6 +233,7 @@ export function AdminAccountDetail() {
 
 // ---------------- payouts ----------------
 export function AdminPayouts() {
+  const canEdit = !!useApp().user?.can_edit;
   const { toast } = useApp();
   const [d, load] = useLoad('/admin/payouts');
   const [act, setAct] = useState(null); // { payout, kind }
@@ -275,7 +276,7 @@ export function AdminPayouts() {
         <div className="bulkbar" role="region" aria-label="Selected payouts">
           <span><b>{picked.length}</b> selected · {money(picked.reduce((s2, p) => s2 + Number(p.amount), 0))} to send</span>
           <div className="row">
-            {picked.some((p) => p.status === 'requested') && <button className="btn btn-primary btn-sm" disabled={busy} onClick={approveMany}>{busy ? 'Approving…' : 'Approve selected'}</button>}
+            {canEdit && picked.some((p) => p.status === 'requested') && <button className="btn btn-primary btn-sm" disabled={busy} onClick={approveMany}>{busy ? 'Approving…' : 'Approve selected'}</button>}
             <button className="btn btn-ghost btn-sm" onClick={copyWallets}>Copy wallets</button>
             <button className="btn btn-quiet btn-sm" onClick={() => setSel(new Set())}>Clear</button>
           </div>
@@ -298,9 +299,9 @@ export function AdminPayouts() {
                   <td style={{ maxWidth: 240 }}><div>{p.network}</div><div className="faint" style={{ fontSize: '.78rem', wordBreak: 'break-all' }}>{p.wallet_address}</div></td>
                   <td><Badge tone={{ requested: 'warn', approved: 'info', paid: 'ok', rejected: 'bad' }[p.status]}>{{ requested: 'Requested', approved: 'Approved', paid: 'Paid', rejected: 'Declined' }[p.status]}</Badge>{p.tx_hash && <div className="faint" style={{ fontSize: '.75rem', maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.tx_hash}</div>}</td>
                   <td className="right nowrap">
-                    {p.status === 'requested' && <button className="btn btn-ghost btn-sm" onClick={() => approve(p)}>Approve</button>}{' '}
-                    {(p.status === 'requested' || p.status === 'approved') && <button className="btn btn-primary btn-sm" onClick={() => { setAct({ payout: p, kind: 'paid' }); setText(''); }}>Mark paid</button>}{' '}
-                    {(p.status === 'requested' || p.status === 'approved') && <button className="btn btn-danger btn-sm" onClick={() => { setAct({ payout: p, kind: 'reject' }); setText(''); }}>Decline</button>}
+                    {canEdit && p.status === 'requested' && <button className="btn btn-ghost btn-sm" onClick={() => approve(p)}>Approve</button>}{' '}
+                    {canEdit && (p.status === 'requested' || p.status === 'approved') && <button className="btn btn-primary btn-sm" onClick={() => { setAct({ payout: p, kind: 'paid' }); setText(''); }}>Mark paid</button>}{' '}
+                    {canEdit && (p.status === 'requested' || p.status === 'approved') && <button className="btn btn-danger btn-sm" onClick={() => { setAct({ payout: p, kind: 'reject' }); setText(''); }}>Decline</button>}
                   </td>
                 </tr>
               ))}</tbody>
@@ -324,7 +325,7 @@ export function AdminPayouts() {
 
 // ---------------- orders ----------------
 export function AdminOrders() {
-  const isAdmin = useApp().user?.role === 'admin';
+  const canEdit = !!useApp().user?.can_edit;
   const { toast } = useApp();
   const [status, setStatus] = useState('');
   const [d, setD] = useState(null);
@@ -355,7 +356,7 @@ export function AdminOrders() {
                   <td>{o.coupon_code || '—'}</td>
                   <td className="muted">{o.provider}{o.pay_currency ? `, ${o.pay_currency}` : ''}</td>
                   <td><Badge tone={{ paid: 'ok', pending: 'warn', expired: 'bad', failed: 'bad' }[o.status]}>{{ paid: 'Paid', pending: 'Pending', expired: 'Expired', failed: 'Failed', cancelled: 'Cancelled' }[o.status]}</Badge></td>
-                  <td className="right nowrap">{o.status === 'pending' && <>{isAdmin && <button className="btn btn-ghost btn-sm" onClick={() => markPaid(o)}>Mark paid</button>} <button className="btn btn-quiet btn-sm" onClick={() => cancel(o)}>Cancel</button></>}</td>
+                  <td className="right nowrap">{canEdit && o.status === 'pending' && <><button className="btn btn-ghost btn-sm" onClick={() => markPaid(o)}>Mark paid</button> <button className="btn btn-quiet btn-sm" onClick={() => cancel(o)}>Cancel</button></>}</td>
                 </tr>
               ))}</tbody>
             </table>
@@ -453,12 +454,13 @@ function ProgramEditor({ initial, onClose, onSaved }) {
 }
 
 export function AdminPrograms() {
+  const canEdit = !!useApp().user?.can_edit;
   const [d, load] = useLoad('/admin/programs');
   const [edit, setEdit] = useState(null);
   if (!d) return <Loading />;
   return (
     <>
-      <div className="page-title"><div><h1>Programs</h1><p>Rules, account sizes and prices shown on the website.</p></div><button className="btn btn-primary" onClick={() => setEdit(BLANK_PROGRAM)}>New program</button></div>
+      <div className="page-title"><div><h1>Programs</h1><p>Rules, account sizes and prices shown on the website.</p></div>{canEdit && <button className="btn btn-primary" onClick={() => setEdit(BLANK_PROGRAM)}>New program</button>}</div>
       <div className="panel">
         <table className="table">
           <thead><tr><th>Program</th><th>Type</th><th>Phases</th><th>Funded</th><th>Sizes</th><th>Status</th><th /></tr></thead>
@@ -470,7 +472,7 @@ export function AdminPrograms() {
               <td className="muted" style={{ fontSize: '.82rem' }}>{p.rules.funded.daily_loss}% / {p.rules.funded.max_loss}% {p.rules.drawdown}, {p.rules.profit_split}% split, 1:{p.rules.max_leverage}</td>
               <td className="muted" style={{ fontSize: '.82rem' }}>{p.sizes.map((s) => `${sizeLabel(s.size)} ${money(s.price, 0)}`).join(', ')}</td>
               <td>{p.active ? <Badge tone="ok">Live</Badge> : <Badge>Hidden</Badge>}</td>
-              <td className="right"><button className="btn btn-ghost btn-sm" onClick={() => setEdit(p)}>Edit</button></td>
+              <td className="right">{canEdit && <button className="btn btn-ghost btn-sm" onClick={() => setEdit(p)}>Edit</button>}</td>
             </tr>
           ))}</tbody>
         </table>
@@ -511,9 +513,9 @@ function AddAdminModal({ onClose, onDone }) {
           <fieldset className="role-pick">
             <legend>What can they do?</legend>
             <label className={form.role === 'manager' ? 'on' : ''}><input type="radio" name="role" value="manager" checked={form.role === 'manager'} onChange={() => setForm({ ...form, role: 'manager' })} />
-              <span><b>Manager</b><span>Reviews accounts, payouts and ID checks, and sees all the numbers. Can’t change prices, rules, settings or team members, or give free accounts.</span></span></label>
+              <span><b>Manager</b><span>View only. Sees accounts, payouts, ID checks and all the numbers, but not programs, coupons or settings.</span></span></label>
             <label className={form.role === 'admin' ? 'on' : ''}><input type="radio" name="role" value="admin" checked={form.role === 'admin'} onChange={() => setForm({ ...form, role: 'admin' })} />
-              <span><b>Admin</b><span>Full access to everything, including settings and team members.</span></span></label>
+              <span><b>Admin</b><span>View only. Sees every page, including programs, coupons and settings. Only you can make changes.</span></span></label>
           </fieldset>
           <Field label="Email"><input className="input" type="email" required autoFocus value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></Field>
           <Field label="Name" hint="Only used if this email doesn’t have an account yet"><input className="input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
@@ -541,7 +543,7 @@ function AddAdminModal({ onClose, onDone }) {
 
 export function AdminUsers() {
   const { toast, user: me } = useApp();
-  const isAdmin = me?.role === 'admin';
+  const canEdit = !!me?.can_edit;
   const [search, setSearch] = useState('');
   const [d, setD] = useState(null);
   const load = useCallback(() => get(`/admin/users${search ? `?search=${encodeURIComponent(search)}` : ''}`).then(setD).catch(() => setD({ users: [] })), [search]);
@@ -560,7 +562,7 @@ export function AdminUsers() {
         <div className="row" style={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>
           <input className="input" style={{ width: 260, flex: '0 1 260px' }} placeholder="Search name or email" aria-label="Search users" value={search} onChange={(e) => setSearch(e.target.value)} />
           <ExportButton kind="users" />
-          {isAdmin && <button type="button" className="btn btn-primary" onClick={() => setAdding(true)}>Add a team member</button>}
+          {canEdit && <button type="button" className="btn btn-primary" onClick={() => setAdding(true)}>Add a team member</button>}
         </div>
       </div>
       {adding && <AddAdminModal onClose={() => setAdding(false)} onDone={load} />}
@@ -585,13 +587,13 @@ export function AdminUsers() {
                   <td className="right">{money(u.spent)}</td>
                   <td className="muted">{u.referred_by_email || '—'}</td>
                   <td className="nowrap">{date(u.created_at)}</td>
-                  <td>{isAdmin && u.id !== me.id ? (
+                  <td>{canEdit && u.id !== me.id ? (
                     <select className="input input-sm" style={{ width: 'auto' }} aria-label={`Role for ${u.name}`} value={u.role} onChange={(e) => update(u, { role: e.target.value })}>
                       <option value="trader">Trader</option><option value="manager">Manager</option><option value="admin">Admin</option>
                     </select>
                   ) : u.role === 'admin' ? <Badge tone="warn">Admin</Badge> : u.role === 'manager' ? <Badge tone="warn">Manager</Badge> : 'Trader'}</td>
                   <td className="right nowrap">
-                    {u.id !== me.id && (isAdmin || u.role === 'trader') && <>
+                    {u.id !== me.id && canEdit && <>
                       <button className="btn btn-quiet btn-sm" onClick={() => update(u, { status: u.status === 'banned' ? 'active' : 'banned' })}>{u.status === 'banned' ? 'Reactivate' : 'Suspend'}</button>
                       <button className="btn btn-quiet btn-sm" onClick={() => passwordLink(u)}>Password link</button>
                     </>}
@@ -608,6 +610,7 @@ export function AdminUsers() {
 
 // ---------------- coupons ----------------
 export function AdminCoupons() {
+  const canEdit = !!useApp().user?.can_edit;
   const { toast } = useApp();
   const [d, load] = useLoad('/admin/coupons');
   const [form, setForm] = useState({ code: '', percent_off: 20, max_uses: '', expires_at: '' });
@@ -621,7 +624,7 @@ export function AdminCoupons() {
   return (
     <>
       <div className="page-title"><div><h1>Coupons</h1><p>Discount codes for challenge purchases.</p></div></div>
-      <form className="panel panel-pad" onSubmit={create}>
+      {canEdit && <form className="panel panel-pad" onSubmit={create}>
         <div className="grid g4" style={{ gap: 10, alignItems: 'end' }}>
           <Field label="Code"><input className="input" required value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase() })} placeholder="LAUNCH20" /></Field>
           <Field label="Discount %"><input className="input" type="number" min="1" max="100" required value={form.percent_off} onChange={(e) => setForm({ ...form, percent_off: e.target.value })} /></Field>
@@ -629,13 +632,13 @@ export function AdminCoupons() {
           <Field label="Expires (optional)"><input className="input" type="date" value={form.expires_at} onChange={(e) => setForm({ ...form, expires_at: e.target.value })} /></Field>
         </div>
         <button className="btn btn-primary">Create coupon</button>
-      </form>
+      </form>}
       <div className="panel mt">
         {!d ? <Loading /> : d.coupons?.length ? (
           <table className="table">
             <thead><tr><th>Code</th><th className="right">Discount</th><th className="right">Used</th><th>Expires</th><th>Status</th><th /></tr></thead>
             <tbody>{d.coupons.map((c) => (
-              <tr key={c.id}><td><b>{c.code}</b></td><td className="right">{Number(c.percent_off)}%</td><td className="right">{c.uses}{c.max_uses ? ` of ${c.max_uses}` : ''}</td><td>{c.expires_at ? date(c.expires_at) : 'Never'}</td><td>{c.active ? <Badge tone="ok">Active</Badge> : <Badge>Off</Badge>}</td><td className="right"><button className="btn btn-quiet btn-sm" onClick={() => toggle(c)}>{c.active ? 'Turn off' : 'Turn on'}</button></td></tr>
+              <tr key={c.id}><td><b>{c.code}</b></td><td className="right">{Number(c.percent_off)}%</td><td className="right">{c.uses}{c.max_uses ? ` of ${c.max_uses}` : ''}</td><td>{c.expires_at ? date(c.expires_at) : 'Never'}</td><td>{c.active ? <Badge tone="ok">Active</Badge> : <Badge>Off</Badge>}</td><td className="right">{canEdit && <button className="btn btn-quiet btn-sm" onClick={() => toggle(c)}>{c.active ? 'Turn off' : 'Turn on'}</button>}</td></tr>
             ))}</tbody>
           </table>
         ) : <Empty title="No coupons yet" />}
@@ -646,7 +649,7 @@ export function AdminCoupons() {
 
 // ---------------- affiliates ----------------
 export function AdminCommissions() {
-  const isAdmin = useApp().user?.role === 'admin';
+  const canEdit = !!useApp().user?.can_edit;
   const { toast } = useApp();
   const [d, load] = useLoad('/admin/commissions');
   async function paid(c) {
@@ -668,7 +671,7 @@ export function AdminCommissions() {
                   <td className="right"><b>{money(c.amount)}</b></td>
                   <td className="muted" style={{ fontSize: '.8rem', maxWidth: 220, wordBreak: 'break-all' }}>{c.payout_wallet ? `${c.payout_network} ${c.payout_wallet}` : 'No wallet saved yet'}</td>
                   <td><Badge tone={c.status === 'paid' ? 'ok' : 'warn'}>{c.status === 'paid' ? 'Paid' : 'Pending'}</Badge></td>
-                  <td className="right">{c.status === 'pending' && isAdmin && <button className="btn btn-ghost btn-sm" onClick={() => paid(c)}>Mark paid</button>}</td>
+                  <td className="right">{c.status === 'pending' && canEdit && <button className="btn btn-ghost btn-sm" onClick={() => paid(c)}>Mark paid</button>}</td>
                 </tr>
               ))}</tbody>
             </table>
@@ -718,6 +721,7 @@ function TelegramSettings({ s, setS }) {
 }
 
 export function AdminSettings() {
+  const canEdit = !!useApp().user?.can_edit;
   const { toast } = useApp();
   const [s, setS] = useState(null);
   useEffect(() => { get('/admin/settings').then((d) => setS({ ...d.settings, symbols: d.settings.symbols.join(', '), payout_networks: d.settings.payout_networks.join(', ') })); }, []);
@@ -734,6 +738,7 @@ export function AdminSettings() {
     <>
       <div className="page-title"><div><h1>Settings</h1></div></div>
       <form onSubmit={save} style={{ maxWidth: 760 }}>
+        <fieldset disabled={!canEdit} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
         {SETTING_FIELDS.map(([group, fields]) => (
           <div className="panel panel-pad" key={group} style={{ marginBottom: 16 }}>
             <h3 className="h3" style={{ marginBottom: 16 }}>{group}</h3>
@@ -749,7 +754,8 @@ export function AdminSettings() {
           </div>
         ))}
         <TelegramSettings s={s} setS={setS} />
-        <button className="btn btn-primary btn-lg">Save settings</button>
+        {canEdit && <button className="btn btn-primary btn-lg">Save settings</button>}
+        </fieldset>
       </form>
     </>
   );
